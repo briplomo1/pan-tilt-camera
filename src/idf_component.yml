@@ -1,4 +1,5 @@
 dependencies:
   idf: ">=5.3"
   espressif/esp32-camera: "^2.1.0"
-  espressif/human_face_detect: "^0.5.1"
+  # Runtime only: the stock models are row packages in models/ (B0, P-stock), deployed like ours
+  espressif/esp-dl: "3.3.13"

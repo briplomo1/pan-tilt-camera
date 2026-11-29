@@ -1,0 +1,15 @@
+# CodeBuild: build one training image and push it to ECR. Started by tools/aws/images.py, which
+# uploads infra/aws as the source zip and sets IMAGE (tflm | esp), REPO_URI and TAG.
+version: 0.2
+phases:
+  pre_build:
+    commands:
+      - REGISTRY="${REPO_URI%%/*}"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+  build:
+    commands:
+      - docker build -f "images/$IMAGE/Dockerfile" -t "$REPO_URI:$TAG" images
+      - docker push "$REPO_URI:$TAG"
+  post_build:
+    commands:
+      - docker inspect --format '{{index .RepoDigests 0}}' "$REPO_URI:$TAG"

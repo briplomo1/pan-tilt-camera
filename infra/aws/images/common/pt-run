@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Entrypoint of every pan-tilt job: unpack the job's code, then run one Python module.
+#   pt-run tools.data.build_dataset --version v1
+#
+# SageMaker training jobs (tools/aws/jobs.py): the code tarball arrives as the "code" input channel
+# (/opt/ml/input/data/code); SageMaker uploads /opt/ml/model when the job ends.
+# Fargate tasks (tools/aws/tasks.py, PT_KIND=task): the code is fetched from $PT_CODE_S3, inputs
+# are pulled from S3 first and outputs pushed after (tools/train/tasksync.py).
+# The image only holds dependencies, so a code change never needs an image rebuild.
+set -euo pipefail
+mkdir -p /opt/code
+
+if [ "${PT_KIND:-}" = "task" ]; then
+    python - <<'PY'
+import os, tarfile, io, boto3
+bucket, _, key = os.environ["PT_CODE_S3"].removeprefix("s3://").partition("/")
+body = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
+tarfile.open(fileobj=io.BytesIO(body), mode="r:gz").extractall("/opt/code", filter="data")
+PY
+elif [ -f /opt/ml/input/data/code/code.tar.gz ]; then
+    tar -xzf /opt/ml/input/data/code/code.tar.gz -C /opt/code
+fi
+if [ ! -d /opt/code/tools ]; then
+    echo "pt-run: no code: expected the code channel (SageMaker) or PT_CODE_S3 (task)" >&2
+    exit 2
+fi
+
+cd /opt/code
+export PYTHONPATH=/opt/code${PYTHONPATH:+:$PYTHONPATH}
+echo "pt-run: $(cat /opt/code/CODE_VERSION 2>/dev/null || echo unknown) | image ${PT_IMAGE:-?} | python -m $*"
+
+if [ "${PT_KIND:-}" = "task" ]; then
+    # Fargate has no runtime limit of its own: enforce the task's here
+    python -m tools.train.tasksync pull
+    timeout "${PT_MAX_RUNTIME_S:-7200}" python -u -m "$@"
+    exec python -m tools.train.tasksync push
+fi
+exec python -u -m "$@"

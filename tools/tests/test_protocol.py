@@ -100,8 +100,8 @@ class StructSizeTest(unittest.TestCase):
 
     def test_sizes(self):
         expected = {
-            "HEADER": 8, "WIRE_FACE": 12, "WIRE_TIMING": 16, "IMAGE_HEADER": 12, "HELLO_ACK": 84,
-            "MODEL_LIST_ENTRY": 48, "MODEL_INFO": 112, "INFER_RESULT": 32, "CAPTURE": 4, "FRAME_MSG": 28,
+            "HEADER": 8, "WIRE_FACE": 12, "WIRE_TIMING": 16, "IMAGE_HEADER": 12, "HELLO_ACK": 100,
+            "MODEL_LIST_ENTRY": 48, "MODEL_INFO": 128, "INFER_RESULT": 32, "CAPTURE": 4, "FRAME_MSG": 28,
             "TELEMETRY": 76, "SET_TRACKER": 12, "SYNC_ACK": 16, "SET_PREVIEW": 8, "PREVIEW": 96, "STORE_LIST_ENTRY": 48,
             "LOAD_BLOB": 36, "BLOB_INFO": 60, "ERROR": 4, "ACK": 4, "COUNT_HEADER": 4, "SET_MODE": 4,
         }

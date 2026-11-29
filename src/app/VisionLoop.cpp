@@ -57,8 +57,10 @@ void VisionLoop::telemetryLoop() {
 }
 
 void VisionLoop::run() {
-    if (!slot_.load(initialModel_).ok) {
-        ESP_LOGE(TAG, "Default model '%s' failed to load - waiting for the host to load one", initialModel_.c_str());
+    if (initialModel_.empty()) {
+        ESP_LOGW(TAG, "No model deployed - waiting (python tools/models/deploy.py models/<row>)");
+    } else if (!slot_.load(initialModel_).ok) {
+        ESP_LOGE(TAG, "Deployed row '%s' failed to load - redeploy it", initialModel_.c_str());
     }
 
     while (true) {
@@ -101,6 +103,11 @@ void VisionLoop::hello() {
     ack.totalPsram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
     const esp_app_desc_t *app = esp_app_get_description();
     snprintf(ack.firmware, sizeof(ack.firmware), "%s %s", app->date, app->time);
+    static constexpr char kHex[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(ack.firmwareSha) / 2; ++i) {
+        ack.firmwareSha[2 * i] = kHex[app->app_elf_sha256[i] >> 4];
+        ack.firmwareSha[2 * i + 1] = kHex[app->app_elf_sha256[i] & 0xF];
+    }
     if (const IDetector *detector = slot_.get()) copyString(ack.activeModel, detector->info().id);
     link_.send(proto::MsgType::HelloAck, {proto::bytesOf(ack)});
 }

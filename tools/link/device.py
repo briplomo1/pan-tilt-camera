@@ -165,6 +165,18 @@ class DeviceLink:
                               expect=[p.Msg.MODEL_INFO], timeout=60.0)
         return p.ModelInfo.parse(packet.payload)
 
+    def model_status(self) -> p.ModelInfo:
+        """What the boot-time load of the deployed row reported; nothing is reloaded."""
+        return p.ModelInfo.parse(self.request(p.Msg.MODEL_STATUS, expect=(p.Msg.MODEL_INFO,)).payload)
+
+    def expect_row(self, row: str) -> p.ModelInfo:
+        """Refuse to measure anything but `row`, loaded once at boot (docs/EXPERIMENT_PLAN.md §0.4)."""
+        info = self.model_status()
+        if not info.ok or info.id != row:
+            raise SystemExit(f"Device runs row '{info.id or 'none'}', not '{row}': deploy it with "
+                             f"python tools/models/deploy.py models/{row}")
+        return info
+
     def set_threshold(self, threshold: float) -> None:
         self.request(p.Msg.SET_THRESHOLD, p.SET_THRESHOLD.pack(threshold))
 

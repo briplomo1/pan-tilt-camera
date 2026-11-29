@@ -16,17 +16,35 @@ uint32_t crc32(std::span<const uint8_t> data) {
 }
 } // namespace
 
-const char *placementName(Placement placement) {
-    switch (placement) {
-    case Placement::FlashXip: return "flash-xip";
-    case Placement::Psram: return "psram";
-    case Placement::Internal: return "internal";
-    }
-    return "?";
-}
-
 ModelStore::ModelStore(const std::string &label) : partition_(Storage::getPartition(label)) {
     readTable();
+    readManifest();
+}
+
+void ModelStore::readManifest() {
+    const ModelFile *file = nullptr;
+    for (const ModelFile &f : files_) {
+        if (f.format == "rowinfo") file = &f;
+    }
+    if (!file) {
+        if (!files_.empty()) ESP_LOGW(TAG, "Model pack has no manifest - deploy rows with tools/models/deploy.py");
+        return;
+    }
+    std::optional<ModelBlob> blob = load(file->name, Placement::Psram);
+    if (!blob) return;
+    std::span<const uint8_t> bytes = blob->data();
+    manifest_ = RowManifest::parse({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+    if (!manifest_) return;
+
+    for (const std::string &name : manifest_->files) {
+        if (!find(name)) {
+            ESP_LOGE(TAG, "Manifest lists '%s', which isn't in the pack", name.c_str());
+            manifest_.reset();
+            return;
+        }
+    }
+    ESP_LOGI(TAG, "Deployed row %s (%s, %s, %zu file(s))", manifest_->row.c_str(), manifest_->backend.c_str(),
+             manifest_->head.c_str(), manifest_->files.size());
 }
 
 void ModelStore::readTable() {
@@ -102,4 +120,22 @@ std::optional<ModelBlob> ModelStore::load(std::string_view name, Placement place
         return std::nullopt;
     }
     return blob;
+}
+
+std::optional<RowFiles> ModelStore::loadRow(const RowManifest &row) const {
+    RowFiles out;
+    for (const std::string &name : row.files) {
+        const ModelFile *file = find(name);
+        if (!file) return std::nullopt;
+        out.bytes += file->size;
+    }
+    // One placement for all of a row's weights, decided before any of them is copied
+    out.placement = weightPlacement(out.bytes, row.arenaBytes);
+    for (const std::string &name : row.files) {
+        std::optional<ModelBlob> blob = load(name, out.placement);
+        if (!blob) return std::nullopt;
+        out.blobs.push_back(std::move(*blob));
+    }
+    ESP_LOGI(TAG, "Row %s: %zu bytes of weights in %s", row.row.c_str(), out.bytes, placementName(out.placement));
+    return out;
 }

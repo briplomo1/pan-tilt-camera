@@ -1,0 +1,15 @@
+# ESPDet-Pico: training with Espressif's esp-detection (Ultralytics), ESP-PPQ PTQ and TQT to .espdl
+# (docs/EXPERIMENT_PLAN.md §0.2 E1/E2). esp-detection itself is cloned at a pinned commit in the
+# Dockerfile. Its requirements.txt pins torch 2.2.0 / numpy 1.24.4 / onnx 1.17; we keep its torch
+# and numpy but take onnx/onnxsim from esp-ppq, which needs newer ones. Locked by tools/aws/lock_images.py.
+torch==2.2.0
+torchvision==0.17.0
+numpy==1.24.4
+ultralytics==8.4.19           # last release before esp-detection's pinned commit (2026-03-05)
+esp-ppq==1.3.14               # >= 1.2.7 for TQT
+onnxruntime
+opencv-python-headless
+pillow
+tqdm
+pyyaml
+boto3                         # tasks fetch code/inputs and upload outputs (tools/train/tasksync.py)

@@ -30,7 +30,8 @@ constexpr float kTiltDir = 1.0f;
 // Smooth the face position with a Kalman filter and aim where it will be, instead of steering
 // straight from each raw detection. false restores the plain proportional controller below.
 // This and kLeadS / kCoastS are only defaults: the host can change them at run time (SetTracker).
-constexpr bool kFilterFace = true;
+// Off until the on-board A/B run: on the robot the filter made the motion jerky (2026-11-29).
+constexpr bool kFilterFace = false;
 constexpr float kFaceAccelNoise = 150.0f;   // deg/s^2: how sharply a head changes speed
 constexpr float kFaceMeasNoise = 0.6f;      // deg: detection jitter (~3-4 px at 320 wide)
 constexpr float kFaceGate = 4.0f;           // sigmas; further detections are treated as outliers

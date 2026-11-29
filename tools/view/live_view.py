@@ -2,12 +2,12 @@
 
     python tools/view/live_view.py
     python tools/view/live_view.py --format rgb565 --scale 1      # exact pixels, lower fps
-    python tools/view/live_view.py --model espdl-msrmnp-s8 --threshold 0.6
+    python tools/view/live_view.py --expect-row B0 --threshold 0.6
 
 Keys
     q / Esc   quit                      space   freeze the display
     s         snapshot (PNG + JSON)     r       start/stop recording (see below)
-    m         next model                + / -   score threshold up / down
+    m         (rows: use deploy.py)     + / -   score threshold up / down
     p         next preview format       t       pause/resume tracking (bench/track mode;
                                                 the feed stops while paused)
     f         Kalman filter on/off (A/B runs without a reflash; the HUD shows which)
@@ -199,7 +199,7 @@ def main() -> None:
     parser.add_argument("--every", type=int, default=1, help="send every Nth frame")
     parser.add_argument("--quality", type=int, default=70, help="JPEG quality 1-100")
     parser.add_argument("--zoom", type=float, default=2.0, help="window size vs. the 320x240 frame")
-    parser.add_argument("--model", help="model to load first (default: keep the current one)")
+    parser.add_argument("--expect-row", help="refuse to run unless this row is deployed, e.g. B0")
     parser.add_argument("--threshold", type=float, help="score threshold to set first")
     parser.add_argument("--out", default=str(PROJECT_ROOT / "recordings"), help="snapshots and recordings")
     parser.add_argument("--record-fps", type=float, default=15.0)
@@ -233,10 +233,8 @@ def main() -> None:
     with DeviceLink(args.port) as device:
         hello = device.hello()
         print(f"Connected to {device.port}: firmware {hello.firmware}, model {hello.active_model}")
-        models = [m for m, _ in device.list_models()]
-        if args.model:
-            info = device.load_model(args.model)
-            print(f"Loaded {info.id} in {info.load_us / 1000:.0f} ms")
+        if args.expect_row:
+            device.expect_row(args.expect_row)
         threshold = args.threshold if args.threshold is not None else 0.5
         if args.threshold is not None:
             device.set_threshold(threshold)
@@ -317,12 +315,8 @@ def main() -> None:
                             h, w = last_canvas.shape[:2]
                             recorder = Recorder(out_dir, (w, h), args.record_fps)
                             print(f"Recording to {recorder.video_path}")
-                    elif key == ord("m") and models:
-                        current = last_meta["model"] if last_meta else hello.active_model
-                        nxt = models[(models.index(current) + 1) % len(models)] if current in models else models[0]
-                        info = device.load_model(nxt)
-                        print(f"Loaded {info.id}: {info.load_us / 1000:.0f} ms, internal {info.internal_bytes:+} B, "
-                              f"psram {info.psram_bytes:+} B")
+                    elif key == ord("m"):
+                        print("One row per deployment: switch rows with python tools/models/deploy.py models/<row>")
                     elif key in (ord("+"), ord("=")):
                         threshold = min(1.0, round(threshold + 0.05, 2))
                         device.set_threshold(threshold)

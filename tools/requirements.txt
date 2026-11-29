@@ -8,4 +8,9 @@ matplotlib>=3.7          # tools/eval/compare.py plots
 # Tests (optional; the tests also run with plain `python -m unittest`)
 pytest>=7.0
 
-# Training work in notebooks/ (Phase 3 onwards) has its own requirements, added then
+# AWS: SageMaker jobs, image builds, the S3 dataset (tools/aws/)
+boto3[crt]>=1.40      # crt: needed for `aws login` credentials
+pyyaml>=6.0
+uv>=0.9                  # locks the training images' dependencies (tools/aws/images.py lock)
+
+# Training and quantization run in SageMaker, in the images defined in infra/aws/images/

@@ -1,45 +1,40 @@
 #include "vision/DetectorRegistry.h"
-#include "sdkconfig.h"
 #include "esp_log.h"
-#include "models/ModelStore.h"
 #include "vision/EspDlDetector.h"
 
 namespace {
 constexpr const char *TAG = "registry";
 
-template <EspDlDetector::Model M>
-std::unique_ptr<IDetector> makeEspDl(const DetectorEntry &, const ModelStore &) {
-    return std::make_unique<EspDlDetector>(M);
+std::unique_ptr<IDetector> makeEspDl(const RowManifest &row, RowFiles files) {
+    auto detector = std::make_unique<EspDlDetector>(row, std::move(files));
+    if (!detector->ok()) return nullptr;
+    return detector;
 }
 } // namespace
 
 DetectorRegistry::DetectorRegistry(const ModelStore &store) : store_(store) {
-    // ESP-DL models compiled into the app. The Pico models are only there when their
-    // CONFIG_FLASH_* option is set, which needs its own build (app slot is 3 MB).
-    add({"espdl-msrmnp-s8", "esp-dl", "", &makeEspDl<EspDlDetector::Model::MsrMnp>});
-#ifdef CONFIG_FLASH_ESPDET_PICO_224_224_FACE
-    add({"espdl-espdet-pico-224-s8", "esp-dl", "", &makeEspDl<EspDlDetector::Model::EspDetPico224>});
-#endif
-#ifdef CONFIG_FLASH_ESPDET_PICO_416_416_FACE
-    add({"espdl-espdet-pico-416-s8", "esp-dl", "", &makeEspDl<EspDlDetector::Model::EspDetPico416>});
-#endif
-}
+    backends_.push_back({"esp-dl", &makeEspDl});
+    // Phase 4: backends_.push_back({"tflite-micro", &makeTflite});
 
-void DetectorRegistry::add(DetectorEntry entry) {
-    if (find(entry.id)) {
-        ESP_LOGW(TAG, "Detector '%s' already registered", entry.id.c_str());
+    const RowManifest *row = store_.manifest();
+    if (!row) {
+        ESP_LOGW(TAG, "No row deployed (python tools/models/deploy.py models/<row>)");
         return;
     }
-    ESP_LOGI(TAG, "Detector available: %s (%s)", entry.id.c_str(), entry.backend.c_str());
-    entries_.push_back(std::move(entry));
+    if (!backend(row->backend)) {
+        ESP_LOGE(TAG, "Row %s needs backend '%s', which this firmware doesn't have", row->row.c_str(),
+                 row->backend.c_str());
+        return;
+    }
+    entries_.push_back({row->row, row->backend});
+    ESP_LOGI(TAG, "Detector available: %s (%s)", row->row.c_str(), row->backend.c_str());
 }
 
-void DetectorRegistry::addStoreBackend(std::string_view format, std::string_view backend, DetectorFactory factory) {
-    for (const ModelFile &file : store_.files()) {
-        if (file.format != format) continue;
-        std::string id = std::string(backend) + "/" + file.name;
-        add({std::move(id), std::string(backend), file.name, factory});
+const DetectorRegistry::Backend *DetectorRegistry::backend(std::string_view name) const {
+    for (const Backend &b : backends_) {
+        if (b.name == name) return &b;
     }
+    return nullptr;
 }
 
 const DetectorEntry *DetectorRegistry::find(std::string_view id) const {
@@ -49,11 +44,21 @@ const DetectorEntry *DetectorRegistry::find(std::string_view id) const {
     return nullptr;
 }
 
+std::string_view DetectorRegistry::deployedRow() const {
+    return entries_.empty() ? std::string_view{} : std::string_view{entries_.front().id};
+}
+
 std::unique_ptr<IDetector> DetectorRegistry::create(std::string_view id) const {
     const DetectorEntry *entry = find(id);
-    if (!entry || !entry->create) {
+    const RowManifest *row = store_.manifest();
+    if (!entry || !row) {
         ESP_LOGE(TAG, "No detector named '%.*s'", static_cast<int>(id.size()), id.data());
         return nullptr;
     }
-    return entry->create(*entry, store_);
+    std::optional<RowFiles> files = store_.loadRow(*row);
+    if (!files) {
+        ESP_LOGE(TAG, "Row %s: model files didn't load", row->row.c_str());
+        return nullptr;
+    }
+    return backend(entry->backend)->create(*row, std::move(*files));
 }

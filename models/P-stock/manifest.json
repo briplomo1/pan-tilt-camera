@@ -1,0 +1,16 @@
+{
+  "row": "P-stock",
+  "backend": "esp-dl",
+  "head": "espdet",
+  "files": ["espdet_pico_224_224_face.espdl"],
+  "input": [224, 224],
+  "score_threshold": 0.5,
+  "nms_iou": 0.5,
+  "max_detections": 20,
+  "quantization": "vendor w8a8 pot per-tensor",
+  "arena_bytes": 0,
+  "source": {
+    "origin": "espressif/human_face_detect 0.5.1 (esp-dl commit 17e9abb), models/s3, MIT licence (models/ESPRESSIF_MODELS_LICENSE)",
+    "method": "stock weights, stock vendor quantization"
+  }
+}

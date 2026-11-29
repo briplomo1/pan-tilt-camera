@@ -32,9 +32,6 @@
 // Buttons settings
 #define US_PER_STEP     6
 
-// Model loaded at boot: the ESP-DL baseline (B0 in docs/EXPERIMENT_PLAN.md)
-#define DEFAULT_MODEL   "espdl-msrmnp-s8"
-
 static servo_config config;
 
 // Init button gpios
@@ -181,5 +178,6 @@ extern "C" void app_main(void) {
     static PreviewStreamer preview(link);
     static BenchService bench(link, detector, registry, store, preview, mount);
     static VisionLoop vision(mount, link, detector, bench, preview);
-    vision.start(DEFAULT_MODEL);
+    // Boot straight into the one deployed row, so no other model ever touched the heap first
+    vision.start(registry.deployedRow());
 }

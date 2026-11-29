@@ -58,6 +58,6 @@ public:
     VisionLoop(VisionLoop &&) = delete;
     VisionLoop &operator=(VisionLoop &&) = delete;
 
-    // Start the task on core 1; it loads `modelId` first
+    // Start the task on core 1; it loads `modelId` (the deployed row) first, if there is one
     void start(std::string_view modelId);
 };

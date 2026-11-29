@@ -106,7 +106,7 @@ class TrackerTest(unittest.TestCase):
         self.assertLess(lag[True], lag[False])
 
     def test_coasts_through_a_short_miss_and_holds_after(self):
-        mount, tracker = make_tracker()
+        mount, tracker = make_tracker(filter=True)
         speed = 30.0
         self.run_frames(tracker, mount, lambda t: 90.0 + speed * t, 40)
         before = tracker.pan_target
@@ -137,7 +137,7 @@ class TrackerTest(unittest.TestCase):
         self.assertLessEqual(aim, 100.0 + ctl.C["kTrackSpeedDegS"] * 0.1 + 1e-6)
 
     def test_stale_filter_restarts(self):
-        mount, tracker = make_tracker()
+        mount, tracker = make_tracker(filter=True)
         self.run_frames(tracker, mount, lambda t: 90.0 + 30.0 * t, 30)
         self.assertNotAlmostEqual(tracker.pan_filter.velocity, 0.0, places=1)
         later = 30 * 55_000 + ctl.C["kFilterStaleUs"] + 100_000

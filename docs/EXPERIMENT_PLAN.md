@@ -9,6 +9,7 @@
 | **Phase 0** — infrastructure + baseline | **Implemented**: baseline B0 behind `IDetector`, detector registry, `ModelStore` (model partition), memory probes, USB link (both directions), bench service, live view, host tools. Firmware builds. Waiting for on-device verification (§12) and first baseline numbers (§13). How to run it: `docs/USAGE.md`. |
 | **Tooling for Phases 1–2** (2026-10-25) | **Implemented**, host-tested: video/image streaming to any set of models (`run_bench.py`), scorer (`tools/eval/score.py`), model comparison table + Pareto plot (`compare.py`), tracking metrics (`closed_loop.py`, reproduces the checkpoint numbers), virtual gimbal (`tools/rig/`), dataset tools (`tools/data/`: capture sessions, WIDER prep, negatives, auto-label, label, session split). Kalman filter finished (coast, bounded lead, stale restart, run-time A/B switch, telemetry; protocol v2). Needs on-board runs. |
 | Phases 1–10 | Data collection and model work not started. Models chosen 2026-10-25 (§9.0). Step-by-step checklist to the end of the project: `docs/TODO.md`. |
+| **Scope revision** (2026-11-29) | Final report due within two weeks. The study is cut to the models, quantization grid, datasets and tests in **§0.1**, which overrides §6–§10 where they differ. ESP-IDF restored to 6.1.0 and the PlatformIO platform pinned (`espressif32@7.1.3`). |
 
 **Notebooks** (`notebooks/`). Each starts with a header cell stating its purpose, the experiment IDs it covers, inputs/outputs, dependencies and the steps to be filled in later. There is no training code in them yet.
 
@@ -24,6 +25,365 @@
 | `30_granularity_pot.ipynb` | G1–G4 (per-channel / per-tensor / PoT, PTQ vs QAT) |
 | `31_precision.ipynb` | W1–W3 (16×8, W4A8, mixed) |
 | `90_results_analysis.ipynb` | Report tables and figures from results JSONL |
+
+---
+
+## 0.1 Scope revision (2026-11-29): overrides §6–§10 where they differ
+
+The final report is due within two weeks, so the study is narrowed to one question: what each quantization choice costs and buys on the ESP32-S3. Everything below runs on the S3; nothing is PC-only except the float references.
+
+**Models.** Four architectures, and only these. Two toolchains: our PyTorch → TFLite Micro path, and Espressif's ESP-PPQ → ESP-DL path.
+
+| ID | Model | Toolchain / runtime | Role |
+|---|---|---|---|
+| B0 | ESP-DL MSR+MNP (stock weights, stock vendor quantization) | ESP-DL | Baseline |
+| P-* | ESPDet-Pico 224×224 (Ultralytics-YOLO11-based, ~0.36 M params) | `esp-detection` training → ESP-PPQ → ESP-DL | Vendor architecture, retrained by us with Espressif's tools |
+| S-* | SCRFD-0.5GF (`scrfd_500m_bnkps` weights: BN head, landmarks dropped) | PyTorch PT2E → litert-torch → TFLM + ESP-NN | Primary |
+| Y-* | YOLOv5n-0.5-face (SiLU → ReLU, landmarks dropped) | PyTorch PT2E → litert-torch → TFLM + ESP-NN | Second family |
+
+**Experiment rows.** All quantized rows are int8 (w8a8). Methods are defined exactly in §0.2.
+
+| Row | Weights | Quantization | Where it runs |
+|---|---|---|---|
+| B0 | Stock | Vendor (stock) | ESP32-S3 |
+| P-stock | Stock `espdet_pico_224_224_face` | Vendor (stock) | ESP32-S3 |
+| P-F | Ours, float | none | PC (ΔAP reference) |
+| P-PTQ | Ours | ESP-PPQ PTQ (§0.2 E1) | ESP32-S3 |
+| P-TQT | Ours | ESP-PPQ PTQ + TQT (§0.2 E2) | ESP32-S3 |
+| S-F, Y-F | Ours, float | none | PC (ΔAP reference) |
+| S-PC, Y-PC | Ours | PTQ, per-channel weights (§0.2 T1) | ESP32-S3 |
+| S-PT | Ours | PTQ, per-tensor weights (§0.2 T1) | ESP32-S3 |
+| S-QC, Y-QC | Ours | QAT, per-channel weights (§0.2 T2) | ESP32-S3 |
+| S-QT | Ours | QAT, per-tensor weights (§0.2 T2) | ESP32-S3 |
+| Y-PT, Y-QT | Ours | as S-PT, S-QT | ESP32-S3, only if time allows |
+
+Each float model (F) is first fine-tuned at the deployed input size, on the same data, with the same seed. Every quantized row of that model then starts from that float checkpoint, so ΔAP measures quantization alone. P-stock vs P-PTQ shows what retraining on our data does with Espressif's quantizer held fixed.
+
+**Input size.**
+- Pico stays at 224×224, the size of the stock model, so P-stock and P-* compare directly.
+- S and Y share one size, which must be a multiple of 32: SCRFD and YOLOv5 have stride-32 layers with upsample-and-concat, which breaks at 240, 168 or 120 rows.
+- Use the largest of 160×128, 224×160 and 320×256 at which `S-PC` detects in ≤ 66 ms (≥ 15 fps), measured first.
+- The device letterboxes the 320×240 camera frame into it (scale, pad black).
+
+**Deployment.** Every row, the stock models included, deploys the same way. The single path is in §0.4.
+
+**One model on the device per experiment.**
+- One firmware image for every row, with no model compiled in. The model partition holds only the row under test, stock models included.
+- The device boots straight into that row, and the board is reset before every run.
+- Every result records free internal and PSRAM memory before and after the load. A run whose pre-load free memory differs from the firmware's reference value is rejected (§0.4).
+
+**Placement: the fastest memory that fits, recorded, not tested.**
+- Tensor arena: internal SRAM if it fits with ≥ 32 KB to spare, else PSRAM.
+- Weights: copied to PSRAM, or to internal SRAM if they fit (the 0.45–0.6 MB candidates won't).
+- ESP-DL models follow the same rule through ESP-DL's own options.
+
+**Datasets.** WIDER FACE and COCO only, with no own captures.
+
+| Split | Source | Use |
+|---|---|---|
+| A-train | WIDER train, minus A-val and A-cal (11,092 images) | Training |
+| A-val | 10 % of WIDER train, stratified by event (1,288 images); its filtered subset A-val-op + neg-val | Early stopping, checkpoint choice, operating threshold (FP/frame ≤ 0.05) |
+| A-cal | 500 WIDER train images | PTQ / TQT calibration |
+| A-test | WIDER val, 1–3 faces, every face ≥ 12 px at 320×240 (400) + neg-test (100) | Test only |
+| neg-train | COCO train2017, no `person` annotation and no YuNet detection (3,000 sampled) | ≈ 21 % of training images |
+| neg-val / neg-test | COCO val2017, same filter, checked by hand (100 + 100, disjoint) | Threshold / FP per frame |
+
+Exact sizes, filters and the training pipeline are in §0.3.
+
+- COCO images that contain people are never used: their faces are unlabelled and would be learned as background.
+- Training preprocessing matches the device: letterbox to 320×240 and then to the model input, simulate RGB565 bit depth, blur, noise and exposure changes, and ignore boxes under 6 px.
+- **Threat to validity:** no test set comes from the OV2640, so the camera itself only appears in the closed-loop tests.
+
+**Tracking controller (Kalman filter).**
+- **Currently off** (2026-11-29). On the robot the untuned filter made the motion jerky and lost faces; the analysis is in §8.2.
+- The plain proportional controller of the checkpoint is the controller of record until a fixed filter beats it in the on-board A/B (TODO CP0).
+- Whichever wins is frozen before the first closed-loop row and used for every row with the same constants.
+- The re-tuned-gain secondary run (§8 item 7) is removed.
+- Open-loop runs don't use the tracker, so the filter can't affect accuracy, speed or memory figures.
+
+**Closed loop.**
+- The physical rig (§8), cut down to a horizontal sine at 3 speeds, a 15° step and a 2 s occlusion, with 3 trials each, gives the numbers.
+- Live recordings give the report videos.
+- The virtual gimbal (§8.1) is removed.
+
+**Removed:**
+- T0, T2, T3: no PC-only models and no distillation.
+- Label-based QAT on the ESP-DL path: Espressif documents only PTQ and TQT as API.
+- K1–K3 (ESP-NN on/off), M1–M4 (placement), W1–W3 (precision), G3–G4 (PoT in TFLite), C1.
+- R2 (Pico-416, ~2 fps).
+- Ladder rungs 3–4 (distillation, fine-tuning on own captures) and the resolution sweep.
+- Set B and Pi measurements: the checkpoint Pi numbers stay as background only.
+- The deferred candidates.
+- S-DL, kept only as a fallback runtime if the TFLM backend is blocked.
+
+**What is still answered:**
+- RQ1.
+- RQ2, narrowed to PTQ vs QAT and per-channel vs per-tensor, against vendor PoT.
+- RQ4.
+- Hypotheses GH1, GH2, GH3 (per-channel vs per-tensor only), GH6 and GH7.
+
+RQ3, GH4 and GH5 are dropped.
+
+New hypothesis **GH8:** at equal int8 width, the free per-channel scales of TFLite beat ESP-DL's power-of-two per-tensor scales on accuracy, and the gap shrinks after QAT (TFLM) or TQT (ESP-DL).
+
+## 0.2 Quantization methods (exact definitions used in every experiment and in the report)
+
+**Common to every quantized row.**
+- 8-bit integer weights and activations.
+- Inference is integer-only on the device.
+- Batch-norm is folded into the preceding convolution before quantization.
+- Calibration uses A-cal: 500 fixed WIDER-train images, letterboxed to 320×240, passed through the RGB565 round-trip, then letterboxed to the model input. The same 500 images serve both toolchains.
+- No PTQ refinement on top (no bias correction, cross-layer equalization, AdaRound or mixed precision), unless a row says so.
+
+### TFLite Micro path (S-*, Y-*): PyTorch 2 Export (PT2E) quantization → litert-torch (formerly ai-edge-torch) → `.tflite`
+
+The quantizer is litert-torch's `PT2EQuantizer` (the package was renamed from ai-edge-torch), configured with `get_symmetric_quantization_config(is_per_channel=…, is_qat=…)`. It follows PyTorch's XNNPACK symmetric config. The table holds the settings to check against the pinned versions in CP3; the checked versions are recorded in `infra/aws/images/tflm/requirements.lock`.
+
+| Tensor | Format | Range estimate: PTQ (T1) | Range estimate: QAT (T2) |
+|---|---|---|---|
+| Activations | int8 [−128, 127], **per-tensor asymmetric** (scale + zero-point) | `HistogramObserver`: 2048-bin histogram; the clipping range minimises the L2 quantization error | `FusedMovingAvgObsFakeQuantize`: moving-average min/max (averaging constant 0.01) |
+| Weights, per-channel rows | int8 [−127, 127], **per-output-channel symmetric** (zero-point 0) | `PerChannelMinMaxObserver` (max abs per channel) | Fake-quant with `MovingAveragePerChannelMinMaxObserver` |
+| Weights, per-tensor rows | int8 [−127, 127], **per-tensor symmetric** | `MinMaxObserver` | Fake-quant with `MovingAverageMinMaxObserver` |
+| Bias | int32, scale = s_input · s_weight | from the above | from the above |
+
+Scales are arbitrary real numbers (not powers of two). TFLite stores per-tensor conv weights as per-axis with identical scales, so PT and PC rows run the same kernels at the same speed (GH1).
+
+**T1: Post-training quantization (static, calibration-based).**
+1. `prepare_pt2e` on the fine-tuned float model.
+2. One forward pass over A-cal, which fixes the observers.
+3. `convert_pt2e`, then `ai_edge_torch.convert(…)` produces the int8 `.tflite`.
+
+**T2: Quantization-aware training.** This is the integer-arithmetic-only scheme of Jacob et al. (CVPR 2018), as implemented by PT2E:
+- `prepare_qat_pt2e` inserts fake-quantize ops (quantize → dequantize) on weights and activations. The rounding gradient passes through unchanged (straight-through estimator), so the weights learn to sit on the int8 grid.
+- Ranges come from moving-average min/max; scales are not learned (this is not LSQ).
+- BN folding is simulated during training.
+- Training starts from the F checkpoint and uses the model's own detection loss with labels, on A-train + neg-train.
+- Hyperparameters are in §0.3.5.
+- The checkpoint with the best A-val-op AP50, measured on the fake-quant model, is converted exactly as in T1, step 3.
+
+### ESP-DL path (P-*): Espressif ESP-PPQ (fork of OpenPPL PPQ) → `.espdl`
+
+| Tensor | Format on ESP32-S3 |
+|---|---|
+| Weights and activations | int8, **per-tensor symmetric**, scale restricted to **powers of two** (2^e), round-half-up |
+| Bias | int32 (shift arithmetic) |
+
+The vendor stock models B0 and P-stock use the same format.
+
+**E1: ESP-PPQ post-training quantization.**
+- `espdl_quantize_onnx(…, target="esp32s3", num_of_bits=8, setting=QuantizationSettingFactory.espdl_setting())`, with `quantize_activation_setting.calib_algorithm = "percentile"`. Espressif's own YOLO11n / YOLO26n deployment examples choose percentile over the default KL; it clips the activation range at a high percentile and ignores outliers.
+- Calibration on A-cal, `calib_steps` covering all 500 images.
+- Weights take their power-of-two scale from max |w|.
+
+**E2: ESP-PPQ TQT (Trained Quantization Thresholds).** This is Jain et al. (MLSys 2020), as ESP-PPQ's `TrainedQuantizationThresholdPass` (esp-ppq ≥ 1.2.7):
+- It starts from E1 and learns log2(scale), so scales stay powers of two, together with the weights.
+- Training is block by block, minimising the MSE between float and quantized block outputs. It uses the calibration images and no labels.
+- Settings: `tqt_optimization = True`, `tqt_optimization_setting`: `steps = 500`, `lr = 1e-5`, `block_size = 2`, `int_lambda = 0.25`, `is_scale_trainable = True`, `collecting_device = "cuda"`.
+- TQT is Espressif's documented training-based alternative to QAT. Unlike T2 it uses no labels and does not train end to end, and the report must say so whenever P-TQT is compared with S-QC.
+
+**Pico retraining.** `esp-detection`'s `espdet_run.py` (Ultralytics trainer) does the training:
+- Single class `face`, `--size 224 224`, `--target esp32s3`.
+- Data: A-train + neg-train converted to YOLO format, with an empty label file for each negative.
+- The float checkpoint (P-F) is exported to ONNX, then quantized by E1 and E2 above instead of the script's built-in quantization step, so the calibration set and settings are ours and recorded.
+
+## 0.3 Datasets and training pipeline (exact)
+
+Everything here is fixed before the first training run. Any later change is logged with its reason, and every row affected is re-run. Seed **2026** everywhere: split sampling, data order, augmentation, weight init, and cuDNN in deterministic mode.
+
+### 0.3.1 Sources
+
+| Dataset | Version | Size | Licence |
+|---|---|---|---|
+| WIDER FACE | official release (train / val / split files) | train 12,880 images, val 3,226 images (≈ 393 k faces in total, test labels not public) | Research, non-commercial |
+| COCO | 2017 (train2017, val2017, instances annotations) | train 118,287, val 5,000 | Annotations CC BY 4.0; images under their Flickr licences |
+
+Downloaded once to the GPU server; checksums recorded in `data/README.json`.
+
+### 0.3.2 Splits (built by `prepare_wider.py` + a COCO negatives script, both seeded)
+
+| Split | Built from | Selection | Size | Used for | Never used for |
+|---|---|---|---|---|---|
+| A-train | WIDER train | everything not in A-val / A-cal | 11,092 images | float fine-tuning, QAT, Pico training | evaluation |
+| A-val | WIDER train | 10 %, stratified by the 61 WIDER event classes | 1,288 images | val loss, early stopping | gradient updates |
+| A-val-op | A-val | A-test filter (below) | ≈ 300–400 (counted in notebook 01) + neg-val | checkpoint choice (AP50), operating threshold | gradient updates |
+| A-cal | WIDER train | random, disjoint from A-val | 500 images | PTQ / TQT calibration (both toolchains) | evaluation |
+| A-test | WIDER val | A-test filter, then 400 sampled | 400 images | final accuracy only | any choice at all |
+| neg-train | COCO train2017 | no `person` instance, no YuNet detection ≥ 0.3 | 3,000 sampled | background in training | evaluation |
+| neg-val | COCO val2017 | same filter, checked by hand | 100 | FP/frame at the threshold | gradient updates |
+| neg-test | COCO val2017 | same filter, checked by hand, disjoint from neg-val | 100 | final FP/frame | any choice |
+
+**A-test filter.** Keep an image only if all of these hold:
+- 1–3 labelled faces;
+- every face is ≥ 12 px tall after letterboxing to 320×240;
+- no face is marked `invalid` or heavily occluded.
+
+Whole images are dropped, never single faces, so the ground truth stays complete. That matches the use case: one to three people in view.
+
+**Training labels.**
+- Remove boxes marked `invalid` in WIDER.
+- Boxes that end up under 6 px tall at the model input become *ignore regions*: neither positive nor negative in the loss.
+- Heavily occluded and blurred faces are kept in training.
+
+**Leakage rules.**
+- WIDER val is touched only by A-test.
+- A-val and A-cal are disjoint from A-train.
+- COCO train and val stay on their own sides.
+- A-test, neg-test and the hyperparameters are frozen before the first run is scored.
+
+Counts per split and per face-size bucket (S < 24 px, M 24–64 px, L > 64 px at 320×240) go into `notebooks/01_datasets.ipynb` and the report.
+
+### 0.3.3 Image pipeline (identical at train, calibration and test time, except the augmentations)
+
+1. Decode as RGB.
+2. **Letterbox to 320×240**, the camera's frame: scale to fit, centre, pad black.
+3. **RGB565 round trip:** quantize to 5-6-5 bits and expand back. This is deterministic, so it is applied offline to every split and to every model, Pico included.
+4. **Letterbox to the model input:** S/Y at the chosen multiple-of-32 size, Pico at 224×224. This is exactly what the device does.
+5. Normalise per model: SCRFD (x − 127.5) / 128; YOLOv5-face and Pico x / 255. On the device this is folded into the int8 input scale and zero-point.
+
+### 0.3.4 Training augmentation (applied between steps 1 and 2; the same for S and Y)
+
+| Augmentation | Setting | Why |
+|---|---|---|
+| Random crop (zoom) | crop 30–100 % of the image's shorter side at 4:3; keep faces whose centre is inside the crop | Face-size variety; the main scale augmentation in SCRFD-style training |
+| Horizontal flip | p = 0.5 | Symmetry |
+| HSV jitter | hue ±0.015, saturation ±0.7, value ±0.4 (YOLOv5 defaults) | Lighting and white balance of a cheap sensor |
+| Gaussian blur | σ ∈ [0.1, 1.5], p = 0.3 | OV2640 softness, focus |
+| Motion blur | kernel 3–9 px, random angle, p = 0.2 | A moving gimbal |
+| Gaussian noise | σ ∈ [0, 8] (of 255), p = 0.3 | Sensor noise in dim light |
+| Mosaic / mixup | off | They change the face-size and count distribution away from 1–3 faces; off for S and Y |
+
+- Pico trains in Ultralytics with its own pipeline, matched where the settings exist: `hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, fliplr=0.5, scale=0.5, translate=0.1`. It keeps Ultralytics' default `mosaic=1.0` with `close_mosaic=10`.
+- The pipelines can't be made identical, so P-* is compared with P-stock and within P-*, and against S/Y only as a system.
+- Calibration and test images get steps 1–5 only, with no augmentation.
+
+### 0.3.5 Optimisation and anti-overfitting settings
+
+**Float fine-tuning (F) for S and Y:**
+
+| Setting | S (SCRFD-0.5GF) | Y (YOLOv5n-0.5-face) |
+|---|---|---|
+| Initial weights | InsightFace `scrfd_500m_bnkps`, landmark head removed | yolov5-face `yolov5n-0.5`, landmark outputs removed, SiLU → ReLU |
+| Loss (each model's own) | Quality Focal Loss (classification + IoU quality) + DIoU box loss, ATSS assignment | BCE objectness + BCE class + CIoU box loss, YOLOv5 anchor matching (anchors re-fitted with k-means to A-train at the input size) |
+| Epochs | 50 | 100 (longer: the ReLU swap invalidates the pretrained activations) |
+| Optimiser | SGD, momentum 0.937, Nesterov | same |
+| Learning rate | 0.01 at batch 64 (scaled linearly with batch), 3 warm-up epochs, cosine decay to 1e-4 | same |
+| Weight decay | 5e-4, not on BN weights or biases | same |
+| Batch size | 64 | 64 |
+| Weight EMA | decay 0.9999 with YOLOv5's ramp; the EMA weights are evaluated and saved | same |
+| Mixed precision | on (AMP) for float training | same |
+| Early stopping | stop if A-val-op AP50 doesn't improve for 15 epochs; keep the best checkpoint | same |
+
+**LR sanity check.** Before each F run, train 10 epochs at lr ∈ {0.005, 0.01, 0.02} and keep the best on A-val-op. This is the only hyperparameter search; everything else stays at the published defaults above.
+
+**QAT (T2), starting from the F checkpoint:**
+
+| Setting | Value |
+|---|---|
+| Epochs | 10 |
+| Optimiser | SGD, momentum 0.937, Nesterov, weight decay 5e-4 |
+| Learning rate | 1e-4 (≈ 1 % of the float lr), cosine decay to 1e-6, no warm-up |
+| Batch | 64 |
+| Freezing | observers frozen after epoch 6, BN statistics frozen after epoch 4 |
+| EMA, AMP | both off (fake-quant runs in fp32; EMA would average across changing quantization grids) |
+| Augmentation | same as F |
+| Checkpoint | best A-val-op AP50 of the fake-quant model (≈ the deployed int8 model) |
+
+**Pico (P-F)** uses `espdet_run.py` with Ultralytics settings:
+- `imgsz=224, epochs=300` (100 if a pretrained ESPDet-Pico checkpoint is published), `batch=128`, `optimizer=SGD`.
+- `lr0=0.01, lrf=0.01, momentum=0.937, weight_decay=5e-4, warmup_epochs=3, patience=30`.
+- `seed=2026, deterministic=True`.
+- Its default loss is BCE class + CIoU + DFL with the task-aligned assigner, and EMA is on.
+
+**TQT (E2)** settings are in §0.2. **PTQ (T1, E1)** passes over A-cal once in batches of 32, with no augmentation.
+
+**What guards against overfitting, and against an optimistic test score:**
+- Augmentation and weight decay.
+- EMA for float training.
+- Early stopping and checkpoint choice on A-val-op, never on A-test.
+- About 21 % negatives against false positives.
+- Ignore regions for tiny boxes.
+- Fixed seeds.
+
+Every run logs train and val loss and A-val-op AP50 per epoch (`results/train/<row>.csv`). If the train/val loss gap widens while A-val-op AP50 falls, that run stops early.
+
+### 0.3.6 Port check (before any quantization)
+
+Each F model must reproduce its published float accuracy before quantization starts:
+- Run it at 640 px on the full WIDER val with the official Easy / Medium / Hard protocol, on the PC.
+- SCRFD-0.5GF is published at 90.57 / 88.12 / 68.51, and YOLOv5n-0.5 at its published figures.
+- The port must come within 1 point. A larger gap means the conversion, not quantization, is losing accuracy.
+
+### 0.3.7 Evaluation settings (all rows)
+
+| Setting | Value |
+|---|---|
+| Score threshold for PR curves | 0.05 |
+| NMS | IoU 0.5, max 20 detections, same for every TFLM row; ESP-DL rows use the same values through their post-processor |
+| AP50 | VOC all-point interpolation, IoU ≥ 0.5; 95 % CI by 1,000-image bootstrap; paired bootstrap for row-vs-row tests |
+| AP50:95 | COCO-style, secondary |
+| Operating point | lowest threshold with FP/frame ≤ 0.05 on A-val-op + neg-val; recall, FP/frame and centre error at that threshold |
+| Latency | 500 A-test frames after 20 warm-up inferences; median / mean / p95 / p99 per stage, `esp_timer` µs |
+| Isolation | fresh boot into the row's model; free-memory check before the run (§0.4) |
+
+**Limitation:** each row is trained once. Bootstrap CIs cover test-set sampling, not training-seed variance. If time allows, S-PC and S-QC get a second seed to estimate training variance.
+
+## 0.4 Model deployment: one path for every row
+
+Models are swapped in and out for every experiment, so deployment must not differ between rows. Any difference in code, memory layout or loading would show up as a model effect.
+
+**One firmware image for every row (the "bench firmware").**
+- It holds both runtimes (ESP-DL and TFLite Micro + ESP-NN) and **no model compiled into the app**: every `CONFIG_FLASH_*` model option is off.
+- The app binary, sdkconfig and boot-time memory layout are therefore byte-identical for every row.
+- Its firmware hash is recorded once, and every deployment checks it.
+
+**Stock models are packaged like ours.**
+- B0 is the two stock files `human_face_detect_msr_s8_v1.espdl` + `human_face_detect_mnp_s8_v1.espdl`.
+- P-stock is `espdet_pico_224_224_face.espdl`.
+- Both are taken from `managed_components/espressif__human_face_detect/models/s3/` (component version pinned in `dependencies.lock`), and go through the same pack → flash → load path as P-PTQ, S-QC and the rest.
+- Measurement check: B0 loaded from the partition must match the current compiled-in B0 timing (36.6 ms median on the bench) within 2 %.
+
+**A row package** is `models/<row>/`, containing the model file(s) and a `manifest.json`:
+
+| Field | Example |
+|---|---|
+| `row` | `S-QC` |
+| `backend` | `tflite-micro` or `esp-dl` |
+| `files` | `["s_qc.tflite"]`, or B0's two `.espdl` files in stage order |
+| `head` | `scrfd`, `yolov5`, `espdet` or `msrmnp` (selects the post-processor) |
+| `input` | `[w, h]`, letterbox centred with black padding |
+| `normalise` | mean / std; TFLM reads the input scale and zero-point from the model |
+| `score_threshold`, `nms_iou`, `max_detections` | default 0.05 / 0.5 / 20 |
+| `strides`, `anchors` | per head |
+| `quantization` | method ID from §0.2, e.g. `T2 per-channel` |
+| `arena_bytes` | TFLM tensor arena (measured once with `arena_used_bytes()` + 8 KB) |
+| `source` | training run id, checkpoint sha256, export tool versions |
+
+**Device behaviour.**
+- The partition holds exactly one row.
+- At boot the firmware reads the manifest and loads that row straight away. No other model is ever loaded first, so the heap is in the same state for every row.
+- Without a manifest it waits for the host and loads nothing.
+- Both backends read their model bytes from a `ModelBlob` given by `ModelStore`. ESP-DL gets them through `dl::Model` with the in-memory (rodata) location type, so neither runtime opens files or partitions itself.
+
+**Placement: one rule in one function, the same for both runtimes, never overridden in a measured run.**
+1. Tensor arena / activations go in internal SRAM if `arena_bytes` + 32 KB headroom fits in the free internal heap at boot, else in PSRAM.
+2. Weights are copied to internal SRAM if they fit with the arena and the headroom, else to PSRAM. They never run from flash-XIP, because PSRAM copies are the faster default (§0.1).
+3. The chosen placement of every buffer, its address and the heap before and after loading are returned in `ModelInfo`, logged, and written into every results file.
+
+**The one host command:** `python tools/models/deploy.py models/<row>`
+1. Validate the manifest and check the files' sha256.
+2. Pack only this row (`pack_models.py`): model files + manifest, CRC per file.
+3. **Erase the whole model partition, then write the pack** (`flash_models.py`). The app is untouched, and nothing from the previous row stays in flash.
+4. Hard-reset the board and wait out the boot window (calibration pause ≈ 5 s) until HelloAck.
+5. Verify:
+   - firmware hash and protocol version;
+   - `ListStore` names and CRCs equal the pack;
+   - the auto-loaded `ModelInfo` reports the row, input size and placement in the manifest;
+   - the pre-load free internal and PSRAM heap equal the bench firmware's reference values (`build/deploy/reference_heap.json`).
+6. Write `results/deploy/<time>_<row>.json` (firmware hash, pack sha256, placement, heap, load time).
+
+Deployment fails loudly if any check fails. `run_bench.py`, `live_view.py` and the rig recorder take `--expect-row <row>` and refuse to run if the loaded row differs. Each results summary links its deployment record, so every number traces back to exactly what was on the device.
+
+**Swapping rows** is always `deploy.py` (erase, write, reset, verify), never a run-time `LoadModel` from another row. A row is measured only on a fresh boot of its own deployment.
 
 ---
 
@@ -145,6 +505,8 @@ Both are read at runtime through the MMU/cache window (execute-in-place), with n
 
 ## 6. Datasets
 
+> **Superseded by §0.1 (2026-11-29):** WIDER FACE + COCO splits only; set B is not collected.
+
 | Set | Source | Contents | Split use |
 |---|---|---|---|
 | **A-train** | WIDER FACE train | All images (for training / QAT) | Training, PTQ calibration (≤ 500 imgs) |
@@ -230,15 +592,54 @@ Every experiment fills one row of this table. Columns are grouped by category.
    | `kLostTimeoutUs` | 3 s | B0 misses runs of frames (up to ~1.3 s) with the face in view |
    | Scan tilt | level 150°, rows ±20° | Scan centred on the horizon, not the tilt-range middle |
    | Camera exposure | `ae_level` +1 | Faces against a bright window were too dark |
-   | `kFilterFace` | on (Kalman, constant velocity) | Smooths detections and aims ahead to offset the ~55 ms frame delay. Added after the checkpoint: the checkpoint B0 recordings are the filter-off reference |
+   | `kFilterFace` | **off** since 2026-11-29 (was on) | On the robot the filter made motion jerky (§8.2). Off restores the checkpoint controller exactly. Re-enable only after it wins the A/B |
    | `kFaceAccelNoise` / `kFaceMeasNoise` / `kFaceGate` | 150 °/s² / 0.6° / 4 σ | Heads change speed quickly; ~3–4 px detection jitter; outliers beyond 4 σ ignored (3 in a row restart the filter) |
    | `kLeadS` | 50 ms past the frame's processing time | Roughly the servo response; lead speed capped at `kTrackSpeedDegS` |
    | `kCoastS` | 0.3 s | Follow the prediction through B0's typical single-frame misses, then hold until `kLostTimeoutUs` |
    | `kFilterStaleUs` | 0.5 s | After a longer miss the velocity is stale, so the filter restarts |
 
-   The filter settings are provisional until the on-board A/B run (`live_view.py`, key `f`, analysed with `closed_loop.py`); freeze them before recording L-B0. `tools/rig/controller.py` mirrors this controller for the virtual gimbal and reads these constants from `src/Tracker.cpp`.
+   The filter settings are provisional until the on-board A/B run (`live_view.py`, key `f`, analysed with `closed_loop.py`); freeze them before recording L-B0. `tools/rig/controller.py` mirrors this controller and reads these constants from `src/Tracker.cpp`.
+
+### 8.2 Why the Kalman filter made tracking worse on the robot (2026-11-29)
+
+**What happened.**
+- The filter was written on 2026-10-25, tested only against `tools/rig/controller.py`'s simulated mount, and switched on by default.
+- On the robot it was never tried before 2026-11-29. The motion became jerky and faces were lost.
+- Setting `kFilterFace = false` restores the checkpoint controller line for line, and tracking recovered.
+- That establishes the filter as the cause. The mechanisms below come from reading the code; a filter-on telemetry recording (`live_view.py`, `f`, `r`) would confirm which dominates.
+
+**Likely mechanisms, most important first.**
+1. **The mount's own motion leaks into the face estimate.**
+   - The face direction fed to the filter is `mount_.pan()` + the face's offset in the frame.
+   - `mount_.pan()` is the motion task's *commanded* angle, read when `Camera::capture()` returns.
+   - Two delays make that angle wrong while the mount moves: the frame was exposed up to one frame period earlier (two frame buffers), and the servos lag their command by ~100 ms or more.
+   - At 60 °/s, 0.15 s of combined delay is a ~9° error. The filter reads it as the face moving with the mount.
+   - So the mount moves, the filter sees "face velocity" in the same direction, the lead pushes the mount further, and it overshoots. Then the face appears on the other side and the cycle reverses: a jerky back and forth.
+   - The proportional controller uses the same angle but only corrects 60 % of the current error and integrates nothing, so the error dies out instead of feeding back.
+2. **Full correction plus lead, with no damping.**
+   - The filter path aims at 100 % of the estimated face angle plus velocity × (frame age + 50 ms ≈ 0.1 s), capped at 90 °/s × 0.1 s = 9° of lead per frame.
+   - The checkpoint controller's gain of 0.6 existed precisely because frames are 50–80 ms old.
+3. **Noisy velocity.**
+   - With ~0.6° detection jitter and a 150 °/s² process noise, the filter trusts each detection quickly.
+   - At 55 ms per frame the velocity estimate jitters by ~15 °/s, which is ~1.5° of lead jitter every frame, even on a still face.
+4. **Gate rejections and restarts.**
+   - The 4σ outlier gate is tight (σ ≈ 0.6° plus the prediction variance). The 9° motion error in point 1 makes real detections look like outliers.
+   - The mount then coasts on a stale prediction for up to 3 frames, and the filter restarts at the new position: a stall followed by a snap.
+5. **Coasting through misses.**
+   - On a missed frame the mount keeps moving along the predicted velocity for 0.3 s. If that velocity is contaminated (point 1), the mount runs away from the face.
+
+**Why the simulation didn't show it.** The controller mirror's mount reaches its commanded angle immediately, and frame timestamps are exact, so points 1 and 4 can't happen there.
+
+**What a fix would need** (only if time allows; otherwise the filter stays off for the whole study):
+- Measure the face direction against where the camera actually pointed at exposure: the frame's own timestamp, plus a short history of mount angles delayed by a measured servo lag.
+- Keep a gain below 1 on the filtered error.
+- Cap the lead well below 9°.
+- Widen the measurement noise to include the mount-angle uncertainty.
+- Then re-run the A/B.
 
 ### 8.1 How tracking is compared across models: three tests
+
+> **Revised by §0.1 (2026-11-29):** the virtual gimbal is removed; the open-loop test and the physical rig remain.
 
 A replayed video can't move the camera, so tracking is measured in three steps, each holding a different thing constant:
 
@@ -260,6 +661,8 @@ The same video is used for every model and both platforms, so differences come f
 ---
 
 ## 9. Experiment matrix (combinations, hypotheses, results)
+
+> **Superseded by §0.1 (2026-11-29):** the rows that run are B0, P-stock (= R1), P-F/PTQ/TQT, S-F/PC/PT/QC/QT and Y-F/PC/QC (Y-PT/QT if time allows). G1/G2 become S-QC/S-QT. Groups T, K, M, W, C, R2, the resolution sweep and ladder rungs 3–5 are removed. The hypotheses below still apply to the rows that remain.
 
 "Expected" values are hypotheses written *before* running. The **Result** and **Conclusion** columns are filled after each run, and each conclusion states whether the hypothesis held.
 
@@ -396,6 +799,8 @@ Optional if time allows: SCRFD-2.5GF and YOLOv5n-face (full width) through rungs
 ---
 
 ## 10. Phases and steps
+
+> **Superseded by §0.1 and `docs/TODO.md` (2026-11-29).** Phases 7–9 are removed, and Phases 5–6 run the §0.1 grid without teachers, distillation or fine-tuning on own captures.
 
 ### Phase 0 — Infrastructure + baseline (implement first, details in §11)
 0.1 Copy this plan into the repo as `docs/EXPERIMENT_PLAN.md`. Results get appended there.
@@ -624,12 +1029,12 @@ All detector access happens on one task, so no locks are needed. A model swap is
 |---|---|---|---|
 | 1 | Firmware builds | `pio run` | **Passed** 2026-10-18: no warnings; static RAM 43 KB / 320 KB; app 2.54 MB / 3 MB |
 | 2 | Host protocol tests | `python -m unittest discover -s tools/tests -t .` | **Passed** 2026-10-18: 11/11, incl. COBS reference vectors and CRC vector |
-| 3–4 | Link up, echo throughput | `python tools/link/ping.py` | Pending (needs the board). Also checks the C++ COBS against Python byte for byte. |
-| 5 | Model reload, no leak | `live_view.py` key `m`, or `run_bench.py` twice | Pending |
-| 6 | Determinism | `capture.py` a frame, then `run_bench.py --repeat 10` on it | Pending |
-| 7 | B0 timing sanity | `run_bench.py` on a folder of face images | Pending |
-| 8 | ModelStore | `pack_models.py --dummy 3` → `flash_models.py` → `store_check.py --cycles 100` | Pending |
-| 9 | Tracking regression, telemetry | board alone; then `monitor.py --telemetry` | Pending |
+| 3–4 | Link up, echo throughput | `python tools/link/ping.py` | **Passed** 2026-11-29 (IDF 6.1 build): HelloAck v2, 50 ms round trip, 64 B–153 KB echo 100 % intact, 248 KB/s each way at 153 KB (≈ 0.6 s per QVGA frame; below the 300 KB/s guess, acceptable) |
+| 5 | Model reload, no leak | `LoadModel` ×10 | **Passed** 2026-11-29: internal +15,868 B, PSRAM +415,456 B and min free identical on all 10 loads |
+| 6 | Determinism | `capture.py` a frame, then `run_bench.py --repeat 10` on it | Partial 2026-11-29: identical output over 10 repeats, but the 5 frames held no face; repeat with a face in view |
+| 7 | B0 timing sanity | `run_bench.py` on a folder of face images | Partial 2026-11-29: 36.65 ms median / 36.99 p95 on no-face frames (vendor figure 36 ms); repeat on face images |
+| 8 | ModelStore | `pack_models.py --dummy 3` → `flash_models.py` → `store_check.py --cycles 100` | **Passed** 2026-11-29: 3 blobs × 3 placements × 100 cycles, CRC ok, heap Δ 0. Run `store_check.py` ≥ 5 s after flashing (boot window) |
+| 9 | Tracking regression, telemetry | board alone; then `monitor.py --telemetry` | **Passed** 2026-11-29: telemetry every frame, 17.7 fps while scanning |
 | 10 | Live view | `python tools/view/live_view.py` | Pending |
 
 ---
@@ -640,11 +1045,11 @@ Filled in from the first on-device runs. Every figure comes from a named results
 
 | Quantity | Value | Source |
 |---|---|---|
-| Link: Hello round trip (ms) | TBD | `ping.py` |
-| Link: echo throughput, 153 KB payload (KB/s each way) | TBD | `ping.py` |
-| B0 load time (ms) | TBD | `run_bench.py` summary |
-| B0 heap taken: internal / PSRAM (bytes) | TBD | `run_bench.py` summary |
-| B0 weights in flash (bytes) | TBD | `run_bench.py` summary (`model_bytes`) |
+| Link: Hello round trip (ms) | 50.1 | `ping.py` 2026-11-29 |
+| Link: echo throughput, 153 KB payload (KB/s each way) | 248 | `ping.py` 2026-11-29 |
+| B0 load time (ms) | 76 | `results/20261129-143002_cp0_determinism_espdl-msrmnp-s8.summary.json` |
+| B0 heap taken: internal / PSRAM (bytes) | 15,868 / 415,456 | same |
+| B0 weights in flash (bytes) | 191,104 | same |
 | B0 detect total: median / p95 / p99 (ms) | TBD | `run_bench.py` summary |
 | B0 lowest free internal heap during inference (bytes) | TBD | `run_bench.py` summary |
 | Tracking loop FPS, preview off | TBD | tracker log line ("tracking, N fps") |

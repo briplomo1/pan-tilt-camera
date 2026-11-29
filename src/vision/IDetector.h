@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include "models/Placement.h"
 #include "vision/Face.h"
 #include "vision/ImageView.h"
 
@@ -17,12 +18,16 @@ struct DetectTiming {
 
 // Description of a deployed model, reported to the host with benchmark results
 struct ModelInfo {
-    std::string id;             // registry id, e.g. "espdl-msrmnp-s8"
+    std::string id;             // the deployed row, e.g. "B0", "S-QC"
     std::string backend;        // "esp-dl", "tflite-micro", ...
     std::string quantization;   // e.g. "w8a8 pot per-tensor ptq"
     uint16_t inputWidth = 0;    // model input size; the backend resizes frames to it
     uint16_t inputHeight = 0;
     size_t modelBytes = 0;      // model file size in flash, 0 if unknown
+    // Where the placement rule put it (models/Placement.h)
+    Placement weightsPlacement = Placement::Psram;
+    uintptr_t weightsAddress = 0;      // proves the placement: 0x3C.. PSRAM, 0x3FC.. internal
+    size_t internalWorkingBudget = 0;  // internal SRAM the runtime was allowed for working memory
 };
 
 /**

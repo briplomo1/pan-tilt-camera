@@ -15,7 +15,7 @@
  */
 namespace proto {
 
-inline constexpr uint8_t kVersion = 2;   // 2: SetTracker, Kalman state in Telemetry
+inline constexpr uint8_t kVersion = 3;   // 2: SetTracker, Kalman state in Telemetry; 3: rows, placement, fw hash
 inline constexpr size_t kMaxPayload = 160 * 1024;   // a QVGA RGB565 frame plus metadata
 inline constexpr size_t kIdLength = 32;
 
@@ -35,6 +35,7 @@ enum class MsgType : uint8_t {
     ListStore = 0x0C,
     LoadBlob = 0x0D,
     SetTracker = 0x0E,
+    ModelStatus = 0x0F,   // -> ModelInfo of the load at boot, without reloading
 
     // Device -> host
     HelloAck = 0x81,
@@ -112,6 +113,7 @@ struct HelloAck {
     uint32_t totalPsram;
     char firmware[32];
     char activeModel[kIdLength];
+    char firmwareSha[16];       // first 8 bytes of the app's ELF SHA-256, hex (not NUL-terminated)
 };
 
 struct ModelListHeader {
@@ -130,7 +132,8 @@ struct LoadModelRequest {
 
 struct ModelInfoMsg {
     uint8_t ok;
-    uint8_t reserved[3];
+    uint8_t weightsPlacement;   // Placement: 1 PSRAM, 2 internal
+    uint8_t reserved[2];
     char id[kIdLength];
     char backend[16];
     char quantization[32];
@@ -142,6 +145,10 @@ struct ModelInfoMsg {
     int32_t psramBytes;
     uint32_t minFreeInternal;   // lowest free heap while loading
     uint32_t minFreePsram;
+    uint32_t weightsAddress;
+    uint32_t internalWorkingBudget;
+    uint32_t freeInternalBefore;   // free heap just before loading
+    uint32_t freePsramBefore;
 };
 
 struct SetThresholdRequest {
@@ -305,9 +312,9 @@ static_assert(sizeof(Header) == 8);
 static_assert(sizeof(WireFace) == 12);
 static_assert(sizeof(WireTiming) == 16);
 static_assert(sizeof(ImageHeader) == 12);
-static_assert(sizeof(HelloAck) == 84);
+static_assert(sizeof(HelloAck) == 100);
 static_assert(sizeof(ModelListEntry) == 48);
-static_assert(sizeof(ModelInfoMsg) == 112);
+static_assert(sizeof(ModelInfoMsg) == 128);
 static_assert(sizeof(InferResultMsg) == 32);
 static_assert(sizeof(CaptureRequest) == 4);
 static_assert(sizeof(FrameMsg) == 28);

@@ -16,6 +16,7 @@ LoadReport DetectorSlot::load(std::string_view id) {
     detector_.reset();
 
     LoadReport report;
+    report.before = MemoryProbe::snapshot();
     {
         MemoryProbe probe;
         int64_t start = esp_timer_get_time();

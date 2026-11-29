@@ -5,48 +5,53 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "models/ModelStore.h"
 #include "vision/IDetector.h"
 
-class ModelStore;
-struct DetectorEntry;
-
-// Builds a detector. `store` gives backends access to model files in the `model` partition.
-using DetectorFactory = std::unique_ptr<IDetector> (*)(const DetectorEntry &entry, const ModelStore &store);
+// Builds a detector for a row from its files, which ModelStore::loadRow has already placed.
+// Returns nullptr if the files don't make a working model.
+using DetectorFactory = std::unique_ptr<IDetector> (*)(const RowManifest &row, RowFiles files);
 
 struct DetectorEntry {
-    std::string id;           // what the host asks for, e.g. "espdl-msrmnp-s8"
-    std::string backend;      // "esp-dl", "tflite-micro", ...
-    std::string modelName;    // file in the model partition; empty for models built into the app
-    DetectorFactory create = nullptr;
+    std::string id;           // the row, e.g. "B0"; what the host asks for
+    std::string backend;      // "esp-dl", "tflite-micro"
 };
 
 /**
- * Every detector the firmware can run. Models built into the app are always listed. Model
- * files flashed into the `model` partition appear for each backend registered for their format,
- * so deploying a new model is: pack it, flash it, and it shows up here by name.
+ * The deployed row and the runtimes that can run it. Nothing is compiled into the app: the
+ * `model` partition holds exactly one row (tools/models/deploy.py), and whichever backend its
+ * manifest names builds it. Every backend gets its model bytes the same way, from
+ * ModelStore::loadRow, so rows differ only in the model itself.
  */
 class DetectorRegistry {
 
 private:
+    struct Backend {
+        std::string name;
+        DetectorFactory create;
+    };
+
     const ModelStore &store_;
+    std::vector<Backend> backends_;
     std::vector<DetectorEntry> entries_;
 
+    [[nodiscard]] const Backend *backend(std::string_view name) const;
+
 public:
+    // Registers the built-in backends and lists the deployed row if one of them can run it
     explicit DetectorRegistry(const ModelStore &store);
     DetectorRegistry(const DetectorRegistry &) = delete;
     DetectorRegistry &operator=(const DetectorRegistry &) = delete;
     DetectorRegistry(DetectorRegistry &&) = delete;
     DetectorRegistry &operator=(DetectorRegistry &&) = delete;
 
-    void add(DetectorEntry entry);
-
-    // One entry per model file of `format` in the store, with id "<backend>/<file name>"
-    void addStoreBackend(std::string_view format, std::string_view backend, DetectorFactory factory);
-
     [[nodiscard]] std::span<const DetectorEntry> entries() const { return entries_; }
     [[nodiscard]] const DetectorEntry *find(std::string_view id) const;
 
-    // Build a detector by id; nullptr if unknown. Destroy the current detector first so only
-    // one model is ever resident.
+    // The deployed row's id, empty if nothing runnable is deployed
+    [[nodiscard]] std::string_view deployedRow() const;
+
+    // Build a detector by id; nullptr if unknown or it fails to load. Destroy the current
+    // detector first so only one model is ever resident.
     [[nodiscard]] std::unique_ptr<IDetector> create(std::string_view id) const;
 };

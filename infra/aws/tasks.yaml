@@ -1,0 +1,83 @@
+# Container tasks on ECS Fargate: the work that isn't model training or quantization, so it doesn't
+# need SageMaker or a GPU, but is too big for the laptop. Run with:
+#     python tools/aws/tasks.py run <task> [--wait]
+#
+# image      tflm | esp (infra/aws/images/), the same images as the SageMaker jobs
+# module     Python module run inside the image by pt-run
+# cpu        vCPU x 1024; memory in MiB; must be a Fargate combination, e.g.
+#            2048 / 4096-16384, 4096 / 8192-30720, 8192 / 16384-61440, 16384 / 32768-122880
+# inputs     name -> "data" (the dataset version) or an S3 key prefix; pulled to /work/input/<name>
+# output     S3 key prefix that /work/output is pushed to (default tasks/<task>/<run>/)
+# status     ready: the module exists; planned: module still to be written
+
+defaults:
+  cpu: 4096
+  memory: 16384
+  ephemeral_gb: 50          # Fargate disk, 21-200 GiB
+  max_runtime_h: 2          # enforced inside the container (pt-run) and by tools/aws/tasks.py wait
+  data: data/v1
+
+tasks:
+  # --- After an image build: imports and versions on CPU (each SageMaker job re-checks the GPU) --
+  envcheck-tflm:
+    image: tflm
+    module: tools.train.envcheck
+    cpu: 2048
+    memory: 8192
+    ephemeral_gb: 30
+    max_runtime_h: 0.5
+    status: ready
+  envcheck-esp:
+    image: esp
+    module: tools.train.envcheck
+    cpu: 2048
+    memory: 8192
+    ephemeral_gb: 30
+    max_runtime_h: 0.5
+    status: ready
+
+  # --- Dataset (§0.3.1-0.3.3): WIDER FACE + COCO no-person -> every split -> s3://<bucket>/data/v1 --
+  data-build:
+    image: tflm
+    module: tools.data.build_dataset
+    args: [--version, v1]
+    cpu: 16384
+    memory: 65536
+    ephemeral_gb: 150
+    max_runtime_h: 6
+    output: data/v1
+    status: planned
+
+  # --- Toolchain checks (CP3) and pre-training checks (CP5): small, CPU is enough ----------------
+  smoke-tflm:
+    image: tflm
+    module: tools.train.smoke_tflm          # tiny model: T1 + T2, per-channel / per-tensor -> .tflite; fidelity
+    cpu: 8192
+    memory: 32768
+    max_runtime_h: 1
+    status: planned
+  smoke-esp:
+    image: esp
+    module: tools.train.smoke_esp           # tiny model: E1 + E2 -> .espdl
+    cpu: 8192
+    memory: 32768
+    max_runtime_h: 1
+    status: planned
+  port-check:
+    image: tflm
+    module: tools.train.port_check          # S and Y ports vs published WIDER Easy/Medium/Hard (inference only)
+    inputs: {data: data}
+    cpu: 16384
+    memory: 65536
+    ephemeral_gb: 100
+    max_runtime_h: 3
+    status: planned
+  size-probe:
+    image: tflm
+    module: tools.train.size_probe          # pretrained S, T1 at 160x128 / 224x160 / 320x256 -> board latency
+    inputs: {data: data}
+    cpu: 8192
+    memory: 32768
+    ephemeral_gb: 100
+    max_runtime_h: 1
+    status: planned

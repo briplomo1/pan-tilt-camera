@@ -1,0 +1,56 @@
+# The SageMaker jobs of the study: only the training and quantization work (docs/EXPERIMENT_PLAN.md
+# §0.2-0.3). Run with:
+#     python tools/aws/jobs.py run <job> [--wait]
+#
+# Everything else runs on the laptop: the dataset build (tools/data/build_dataset.py, then
+# tools/aws/data.py upload), and the toolchain smoke tests, port check and size probe inside the
+# same images (tools/aws/local.py run <module>).
+#
+# image      tflm | esp (infra/aws/images/)
+# module     Python module run inside the image by pt-run
+# inputs     channel -> "data" (the dataset version below) or "jobs/<job>" (that job's last
+#            successful output)
+# needs      jobs that must have succeeded first (checked, unless --ignore-needs)
+# status     ready: the module exists; planned: module still to be written
+#
+# Every job starts with a preflight (imports, CUDA, GPU) and stops at once if the image is broken.
+
+defaults:
+  instance: ml.g5.2xlarge   # A10G 24 GB, 8 vCPU, 32 GB
+  volume_gb: 100
+  max_runtime_h: 4
+  spot: true                # managed spot; checkpoints sync to S3 and the job resumes from them
+  data: data/v1             # dataset version every job reads (tools/aws/data.py upload)
+
+jobs:
+  # --- Float models (§0.3.5): the starting point of every quantized row ------------------------
+  float-S:
+    image: tflm
+    module: tools.train.float_train
+    args: [--model, scrfd, --row, S-F, --lr-probe]   # 3 x 10-epoch LR probe first, then the full run
+    inputs: {data: data}
+    max_runtime_h: 12
+    status: planned
+  float-Y:
+    image: tflm
+    module: tools.train.float_train
+    args: [--model, yolov5n, --row, Y-F, --lr-probe]
+    inputs: {data: data}
+    max_runtime_h: 16
+    status: planned
+  train-P:
+    image: esp
+    module: tools.train.pico_train            # esp-detection at 224x224 -> P-F (+ ONNX)
+    inputs: {data: data}
+    max_runtime_h: 12
+    status: planned
+
+  # --- Quantized rows (§0.2): each writes a deployable models/<row>/ package --------------------
+  ptq-S-PC: {image: tflm, module: tools.train.quantize, args: [--row, S-PC], inputs: {data: data, float: jobs/float-S}, needs: [float-S], max_runtime_h: 1, spot: false, status: planned}
+  ptq-S-PT: {image: tflm, module: tools.train.quantize, args: [--row, S-PT], inputs: {data: data, float: jobs/float-S}, needs: [float-S], max_runtime_h: 1, spot: false, status: planned}
+  ptq-Y-PC: {image: tflm, module: tools.train.quantize, args: [--row, Y-PC], inputs: {data: data, float: jobs/float-Y}, needs: [float-Y], max_runtime_h: 1, spot: false, status: planned}
+  qat-S-QC: {image: tflm, module: tools.train.quantize, args: [--row, S-QC], inputs: {data: data, float: jobs/float-S}, needs: [float-S], max_runtime_h: 6, status: planned}
+  qat-S-QT: {image: tflm, module: tools.train.quantize, args: [--row, S-QT], inputs: {data: data, float: jobs/float-S}, needs: [float-S], max_runtime_h: 6, status: planned}
+  qat-Y-QC: {image: tflm, module: tools.train.quantize, args: [--row, Y-QC], inputs: {data: data, float: jobs/float-Y}, needs: [float-Y], max_runtime_h: 6, status: planned}
+  quant-P-PTQ: {image: esp, module: tools.train.pico_quantize, args: [--row, P-PTQ], inputs: {data: data, float: jobs/train-P}, needs: [train-P], max_runtime_h: 1, spot: false, status: planned}
+  quant-P-TQT: {image: esp, module: tools.train.pico_quantize, args: [--row, P-TQT], inputs: {data: data, float: jobs/train-P}, needs: [train-P], max_runtime_h: 2, status: planned}

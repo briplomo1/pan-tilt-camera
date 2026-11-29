@@ -13,7 +13,7 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
-PROTOCOL_VERSION = 2   # 2: SetTracker, Kalman state in Telemetry
+PROTOCOL_VERSION = 3   # 2: SetTracker, Kalman state in Telemetry; 3: rows, placement, fw hash
 MAX_PAYLOAD = 160 * 1024
 
 
@@ -33,6 +33,7 @@ class Msg(enum.IntEnum):
     LIST_STORE = 0x0C
     LOAD_BLOB = 0x0D
     SET_TRACKER = 0x0E
+    MODEL_STATUS = 0x0F   # -> MODEL_INFO of the load at boot, without reloading
     # Device -> host
     HELLO_ACK = 0x81
     MODEL_LIST = 0x82
@@ -90,11 +91,11 @@ CRC = struct.Struct("<I")
 WIRE_FACE = struct.Struct("<hhhhf")                  # 12
 WIRE_TIMING = struct.Struct("<IIII")                 # 16
 IMAGE_HEADER = struct.Struct("<IHHB3x")              # 12
-HELLO_ACK = struct.Struct("<BB2xIIII32s32s")         # 84
+HELLO_ACK = struct.Struct("<BB2xIIII32s32s16s")      # 100
 COUNT_HEADER = struct.Struct("<B3x")                 # ModelListHeader / StoreListHeader
 MODEL_LIST_ENTRY = struct.Struct("<32s16s")          # 48
 LOAD_MODEL = struct.Struct("<32s")
-MODEL_INFO = struct.Struct("<B3x32s16s32sHHIIiiII")  # 112
+MODEL_INFO = struct.Struct("<BB2x32s16s32sHHIIiiIIIIII")  # 128
 SET_THRESHOLD = struct.Struct("<f")
 ACK = struct.Struct("<BB2x")
 INFER_RESULT = struct.Struct("<IIIIIIIB3x")          # 32
@@ -299,12 +300,13 @@ class Hello:
     total_internal: int
     total_psram: int
     firmware: str
-    active_model: str
+    active_model: str          # the deployed row
+    firmware_sha: str          # first 8 bytes of the app's ELF SHA-256, hex
 
     @classmethod
     def parse(cls, payload: bytes) -> "Hello":
-        p, mode, fi, fp, ti, tp, fw, model = HELLO_ACK.unpack_from(payload)
-        return cls(p, Mode(mode), fi, fp, ti, tp, cstr(fw), cstr(model))
+        p, mode, fi, fp, ti, tp, fw, model, sha = HELLO_ACK.unpack_from(payload)
+        return cls(p, Mode(mode), fi, fp, ti, tp, cstr(fw), cstr(model), cstr(sha))
 
 
 @dataclass
@@ -321,11 +323,18 @@ class ModelInfo:
     psram_bytes: int
     min_free_internal: int
     min_free_psram: int
+    weights_placement: int     # Placement: 1 PSRAM, 2 internal
+    weights_address: int
+    internal_working_budget: int
+    free_internal_before: int  # free heap just before the load; fixed per firmware
+    free_psram_before: int
 
     @classmethod
     def parse(cls, payload: bytes) -> "ModelInfo":
-        ok, mid, backend, quant, w, h, size, load, ib, pb, mfi, mfp = MODEL_INFO.unpack_from(payload)
-        return cls(bool(ok), cstr(mid), cstr(backend), cstr(quant), w, h, size, load, ib, pb, mfi, mfp)
+        (ok, wp, mid, backend, quant, w, h, size, load, ib, pb, mfi, mfp,
+         wa, budget, fib, fpb) = MODEL_INFO.unpack_from(payload)
+        return cls(bool(ok), cstr(mid), cstr(backend), cstr(quant), w, h, size, load, ib, pb, mfi, mfp,
+                   wp, wa, budget, fib, fpb)
 
 
 @dataclass

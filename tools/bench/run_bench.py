@@ -1,20 +1,22 @@
-"""Stream images or a video over USB to one or more models; record detections, latency and memory.
+"""Stream images or a video over USB to the deployed row; record detections, latency and memory.
 
-    python tools/bench/run_bench.py data/sample --model espdl-msrmnp-s8
-    python tools/bench/run_bench.py data/sample --repeat 5 --show
-    python tools/bench/run_bench.py recordings/walk.mp4 --stride 2 --show --record results/walk_b0.mp4
-    python tools/bench/run_bench.py data/a_test --gt data/a_test/gt.json --threshold 0.05 \
-        --model espdl-msrmnp-s8 --model tflite-micro/yunet-q8 --tag a_test
+    python tools/bench/run_bench.py data/sample --expect-row B0
+    python tools/bench/run_bench.py data/sample --expect-row B0 --repeat 5 --show
+    python tools/bench/run_bench.py recordings/walk.mp4 --expect-row B0 --stride 2 --record results/walk_b0.mp4
+    python tools/bench/run_bench.py data/a/test --gt data/a/test/gt.json --threshold 0.05 --expect-row S-QC --tag a_test
+
+Deploy the row first (tools/models/deploy.py). The row is measured exactly as it was loaded at
+boot: nothing is reloaded, and --expect-row refuses to run if another row is on the board.
 
 The source is a folder of images, a capture.py session or a video file (tools/common/sources.py).
 Each frame is letterboxed to 320x240 and sent as RGB565, exactly what the camera delivers, so
-the model does its own on-device resize just like in live use. With several --model options the
-same frames go to each model in turn. The gimbal is paused (bench mode) for the run.
+the model does its own on-device resize just like in live use. The gimbal is paused (bench mode)
+for the run.
 
-Output per model, in --out-dir (score them with tools/eval/score.py, compare with compare.py):
+Output in --out-dir (score with tools/eval/score.py, compare with compare.py):
 
     <run>.jsonl          one line per inference: key, faces (frame and original coords), timing, heap
-    <run>.summary.json   model info and latency statistics per stage
+    <run>.summary.json   model info, latency statistics per stage, firmware hash, deploy record
 
 Ground truth (optional; for --show and later scoring): JSON {key: [[x0, y0, x1, y1], ...]} in
 original image pixels. Keys are relative paths for folders, "<video stem>/<frame:05d>" for videos.
@@ -97,12 +99,21 @@ class Overlay:
             self.cv2.destroyAllWindows()
 
 
-def run_model(device: DeviceLink, model: str, frames: list, args, ground_truth: dict, out_dir: Path,
+def latest_deploy(row: str) -> str | None:
+    """The deployment record of the row now on the board (tools/models/deploy.py)."""
+    records = sorted((PROJECT_ROOT / "results" / "deploy").glob(f"*_{row}.json"))
+    return str(records[-1].relative_to(PROJECT_ROOT)) if records else None
+
+
+def run_model(device: DeviceLink, frames: list, args, ground_truth: dict, out_dir: Path,
               hello: p.Hello, source_fps: float) -> Path | None:
-    info = device.load_model(model)
+    # Never reload: measure the row exactly as it was loaded at boot (docs/EXPERIMENT_PLAN.md §0.4)
+    info = device.expect_row(args.expect_row) if args.expect_row else device.model_status()
     if not info.ok:
-        print(f"Model {model} failed to load - skipped")
-        return None
+        raise SystemExit("No row loaded on the device: python tools/models/deploy.py models/<row>")
+    if not args.expect_row:
+        print(f"Warning: no --expect-row; measuring whatever is deployed ({info.id})")
+    model = info.id
     if args.threshold is not None:
         device.set_threshold(args.threshold)
     print(f"\n{info.id} ({info.backend}, {info.quantization}), input {info.input_width}x{info.input_height}, "
@@ -117,8 +128,6 @@ def run_model(device: DeviceLink, model: str, frames: list, args, ground_truth: 
     record = None
     if args.record:
         record = Path(args.record)
-        if len(args.model) > 1:
-            record = record.with_name(f"{record.stem}_{model.replace('/', '_')}{record.suffix}")
     overlay = Overlay(args.show, record, source_fps) if (args.show or record) else None
 
     stage_us: dict[str, list[int]] = {s: [] for s in STAGES}
@@ -159,7 +168,7 @@ def run_model(device: DeviceLink, model: str, frames: list, args, ground_truth: 
     summary = {
         "run": run, "source": args.source, "count": len(frames), "repeat": args.repeat, "stride": args.stride,
         "warmup": args.warmup, "threshold": args.threshold, "tag": args.tag, "model": asdict(info),
-        "firmware": hello.firmware,
+        "firmware": hello.firmware, "firmware_sha": hello.firmware_sha, "deploy_record": latest_deploy(model),
         "detect_total": latency_stats(stage_us["total"]),
         "stages": {s: latency_stats(v) for s, v in stage_us.items() if any(v)},
         "min_free_internal": min_free_internal, "min_free_psram": min_free_psram,
@@ -178,7 +187,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", help="folder of images (searched recursively), capture session or video file")
     parser.add_argument("--port")
-    parser.add_argument("--model", action="append", help="model id; repeat to run several (default espdl-msrmnp-s8)")
+    parser.add_argument("--expect-row", help="refuse to run unless this row is deployed, e.g. B0")
     parser.add_argument("--threshold", type=float, help="score threshold (default: the model's own)")
     parser.add_argument("--gt", help="ground-truth JSON, drawn by --show / --record")
     parser.add_argument("--repeat", type=int, default=1, help="inferences per frame (latency statistics)")
@@ -194,11 +203,10 @@ def main() -> None:
     parser.add_argument("--out-dir", default=str(PROJECT_ROOT / "results"))
     parser.add_argument("--stay-bench", action="store_true", help="leave the gimbal paused afterwards")
     args = parser.parse_args()
-    args.model = args.model or ["espdl-msrmnp-s8"]
 
     source = open_source(args.source, stride=args.stride, start=args.start, duration=args.duration, limit=args.limit)
     source_fps = getattr(source, "fps", 15.0) / args.stride
-    # Convert once up front so every model gets byte-identical frames and the link isn't kept waiting.
+    # Convert once up front so the frames are byte-identical every run and the link isn't kept waiting.
     # A QVGA frame is 150 KB, so a 2-minute 30 fps clip is ~0.5 GB: use --stride/--duration on long videos.
     frames = []
     for frame in source:
@@ -216,10 +224,9 @@ def main() -> None:
         hello = device.hello()
         device.set_mode(p.Mode.BENCH)
         try:
-            for model in args.model:
-                path = run_model(device, model, frames, args, ground_truth, out_dir, hello, source_fps)
-                if path:
-                    written.append(path)
+            path = run_model(device, frames, args, ground_truth, out_dir, hello, source_fps)
+            if path:
+                written.append(path)
         finally:
             if not args.stay_bench:
                 device.set_mode(p.Mode.TRACK)

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Face Tracking on a Microcontroller vs. a Raspberry Pi</title>
-<meta name="description" content="Robotic pan-tilt face tracking: how close can an ESP32-S3 running a quantized neural network get to a Raspberry Pi reference?">
+<title>Quantized Face Detection on an ESP32-S3</title>
+<meta name="description" content="A quantization study on a hardware-constrained edge device: face detectors quantized with PTQ, QAT and TQT, deployed on an ESP32-S3 pan-tilt face tracker and measured for accuracy, speed, memory and tracking.">
 <style>
   :root{
     --ink:#1b1f24; --muted:#5b6470; --line:#e3e6ea; --bg:#ffffff; --soft:#f6f7f9;
@@ -14,7 +14,7 @@
   html{scroll-behavior:smooth}
   body{margin:0;font:17px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
   a{color:var(--accent)}
-  .wrap{max-width:900px;margin:0 auto;padding:0 22px}
+  .wrap{max-width:960px;margin:0 auto;padding:0 22px}
   header.hero{padding:64px 0 36px;border-bottom:1px solid var(--line);text-align:center}
   .kicker{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
   h1{font-size:clamp(28px,4.4vw,42px);line-height:1.15;margin:0 0 16px;letter-spacing:-.01em}
@@ -32,7 +32,7 @@
   h2{font-size:26px;margin:0 0 14px;letter-spacing:-.005em}
   h3{font-size:19px;margin:28px 0 8px}
   p{margin:0 0 14px}
-  .tldr{background:var(--accent-soft);border-left:4px solid var(--accent);padding:16px 20px;border-radius:6px;margin:0 0 8px}
+  .tldr{background:var(--accent-soft);border-left:4px solid var(--accent);padding:16px 20px;border-radius:6px;margin:0 0 14px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
   @media (max-width:700px){.grid2{grid-template-columns:1fr}}
   .card{border:1px solid var(--line);border-radius:10px;padding:18px 20px;background:#fff}
@@ -47,7 +47,6 @@
   .stat .label{font-size:13px;color:var(--muted)}
   .stat .vals{font-size:15px;margin-top:4px}
   .stat .vals b{font-size:22px}
-  .pi-c{color:var(--pi)} .esp-c{color:var(--esp)}
   .tablewrap{overflow-x:auto;margin:10px 0 6px}
   table{border-collapse:collapse;width:100%;font-size:15px}
   caption{caption-side:top;text-align:left;font-size:14px;color:var(--muted);padding-bottom:8px}
@@ -61,9 +60,10 @@
   .media-slot{aspect-ratio:16/9;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--muted);background:var(--soft);font-size:15px;text-align:center;padding:12px}
   video,img.full{width:100%;border-radius:10px;display:block;background:#000}
   ol.steps{padding-left:20px} ol.steps li{margin-bottom:10px}
-  .bar-row{display:grid;grid-template-columns:140px 1fr 70px;align-items:center;gap:10px;margin:6px 0;font-size:14px}
-  .bar{height:14px;border-radius:4px}
   pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:14px;overflow-x:auto;font-size:13.5px;line-height:1.5}
+  code{font-size:.92em}
+  details{border:1px solid var(--line);border-radius:10px;padding:12px 18px;margin:14px 0}
+  summary{cursor:pointer;font-weight:600}
   footer{border-top:1px solid var(--line);margin-top:50px;padding:26px 0 40px;color:var(--muted);font-size:14px}
 </style>
 </head>
@@ -72,12 +72,12 @@
 <header class="hero">
   <div class="wrap">
     <p class="kicker">Computer Vision Course Project &middot; UTSA &middot; Fall 2026</p>
-    <h1>How Close Can a Microcontroller Get?<br>Real-Time Robotic Face Tracking on an ESP32-S3 vs. a Raspberry Pi</h1>
+    <h1>Quantized Face Detection on a<br>Hardware-Constrained Edge Device</h1>
     <p class="authors">Joshua Cherry &nbsp;&middot;&nbsp; Bryan Palomo</p>
     <p class="affil">University of Texas at San Antonio</p>
     <div class="buttons">
+      <a class="btn" href="https://github.com/briplomo1/pan-tilt-camera">GitHub Repository</a>
       <!-- TODO: replace the # links below -->
-      <a class="btn" href="#">GitHub Repository</a>
       <a class="btn secondary" href="#">Presentation Video</a>
       <a class="btn secondary" href="#">Slides</a>
       <a class="btn secondary" href="#">Report (PDF)</a>
@@ -90,11 +90,12 @@
     <a href="#overview">Overview</a>
     <a href="#hardware">Hardware</a>
     <a href="#related">Related Work</a>
-    <a href="#method">Method</a>
-    <a href="#results">Results</a>
     <a href="#models">Models</a>
-    <a href="#challenges">Challenges</a>
-    <a href="#limitations">Limitations &amp; Future Work</a>
+    <a href="#quantization">Quantization Methods</a>
+    <a href="#data">Data</a>
+    <a href="#evaluation">Evaluation</a>
+    <a href="#results">Results</a>
+    <a href="#limitations">Limitations</a>
     <a href="#reproduce">Reproduce</a>
   </div>
 </nav>
@@ -103,188 +104,333 @@
 
 <section id="overview">
   <h2>Overview</h2>
-  <p class="tldr"><b>Research question:</b> How close can a very limited microcontroller &mdash; two 240&nbsp;MHz cores and 512&nbsp;KB of on-chip RAM &mdash; get to a Raspberry Pi when detecting and tracking a face on a pan-tilt robot, and which models and optimization methods close that gap?</p>
-  <p>We built two robotic pan-tilt cameras. The first runs on a Raspberry Pi with OpenCV's Haar cascade and serves as the reference platform. The second runs on an ESP32-S3 with an OV2640 camera and Espressif's quantized ESP-DL face detection network. Both robots log the same per-frame measurements &mdash; detection time, detected face and score, and servo position &mdash; and are analyzed with the same script and the same definitions, so every new model can be compared with both baselines on identical terms.</p>
+  <p class="tldr"><b>Question:</b> On a microcontroller with two 240&nbsp;MHz cores and 512&nbsp;KB of on-chip RAM, what does each quantization choice cost and buy? We compare post-training quantization vs. training-based quantization, per-channel vs. per-tensor scales, and free vs. power-of-two scales, for a real-time face tracker.</p>
+  <p>A pan-tilt gimbal with an OV2640 camera on a Seeed XIAO ESP32-S3 Sense finds and follows a face. We deploy four face-detector architectures through two toolchains:</p>
+  <ul>
+    <li>Espressif's ESP-PPQ → ESP-DL</li>
+    <li>PyTorch → TensorFlow Lite Micro with ESP-NN kernels</li>
+  </ul>
+  <p>Each architecture is quantized to 8-bit integers with several methods. Every variant runs on the ESP32-S3 alone, with nothing else loaded, and is measured for accuracy, speed, memory and closed-loop tracking. Espressif's stock face model is the baseline.</p>
 
   <div class="stats">
-    <div class="stat"><div class="label">Detection time (median)</div><div class="vals"><b class="pi-c">15.6</b> / <b class="esp-c">45.3</b> ms</div></div>
-    <div class="stat"><div class="label">Tracking loop rate</div><div class="vals"><b class="pi-c">36</b> / <b class="esp-c">18</b> fps</div></div>
-    <div class="stat"><div class="label">Face detected</div><div class="vals"><b class="pi-c">99</b> / <b class="esp-c">93</b> %</div></div>
-    <div class="stat"><div class="label">Fastest mount movement</div><div class="vals"><b class="pi-c">46</b> / <b class="esp-c">73</b> °/s</div></div>
+    <div class="stat"><div class="label">Quantized variants on the device</div><div class="vals"><b>10</b> (+2 optional)</div></div>
+    <div class="stat"><div class="label">Baseline detect time (median)</div><div class="vals"><b>45.3</b> ms</div></div>
+    <div class="stat"><div class="label">Best detect time (ours)</div><div class="vals"><b class="tbd">TBD</b></div></div>
+    <div class="stat"><div class="label">Best AP50 vs. baseline</div><div class="vals"><b class="tbd">TBD</b></div></div>
   </div>
-  <p class="note"><span class="pi-c">■</span> Raspberry Pi (Haar cascade) &nbsp; <span class="esp-c">■</span> ESP32-S3 (ESP-DL, int8) &mdash; baseline recordings, midterm checkpoint.</p>
+  <p class="note">Baseline figure from the midterm checkpoint recording; it is re-measured in bench mode on the test set.</p>
 </section>
 
 <section id="hardware">
-  <h2>The Two Robots</h2>
+  <h2>Hardware</h2>
   <div class="grid2">
     <div class="card">
-      <span class="tag pi">Reference platform</span>
-      <h3>Raspberry Pi + Haar cascade</h3>
+      <span class="tag esp">Device</span>
+      <h3>XIAO ESP32-S3 Sense</h3>
       <ul class="spec">
-        <li>Quad-core CPU over 1&nbsp;GHz, gigabytes of RAM, full OS</li>
-        <li>OpenCV Haar cascade (classical, not a neural network)</li>
-        <li>Frames downscaled 640×480 → 320×240, grayscale</li>
-        <li>Pan-tilt servo kit</li>
+        <li>2 × Xtensa LX7 @ 240&nbsp;MHz with 128-bit SIMD (int8/int16, no int4, scalar float)</li>
+        <li>512&nbsp;KB internal SRAM (~185&nbsp;KB free at run time), 8&nbsp;MB octal PSRAM</li>
+        <li>3&nbsp;MB app slot + 4&nbsp;MB model partition in flash</li>
+        <li>OV2640 camera, 320×240 RGB565</li>
       </ul>
     </div>
     <div class="card">
-      <span class="tag esp">Constrained platform</span>
-      <h3>ESP32-S3 + ESP-DL</h3>
+      <span class="tag esp">Gimbal and software</span>
+      <h3>Pan-tilt tracker</h3>
       <ul class="spec">
-        <li>Two 240&nbsp;MHz cores, 512&nbsp;KB on-chip RAM</li>
-        <li>OV2640 camera</li>
-        <li>Espressif two-stage detector (MSR+MNP), 8-bit quantized, ≈190&nbsp;KB</li>
-        <li>First stage at 160×120 colour</li>
+        <li>Two servos, 0–180° on both axes</li>
+        <li>Vision task on core 1, servo motion on core 0</li>
+        <li>Proportional tracking controller, fixed for every model (a Kalman filter was tested and made tracking worse; see Limitations)</li>
+        <li>USB link: fixed images streamed to the model, telemetry and live view back</li>
       </ul>
     </div>
   </div>
-
-  <div class="grid2" style="margin-top:18px">
-    <figure>
-      <!-- To add a video: put the file in assets/ and replace this div with
-           <video controls muted playsinline src="assets/pi_baseline.mp4"></video> -->
-      <div class="media-slot">Raspberry Pi baseline video<br>(add <code>assets/pi_baseline.mp4</code>)</div>
-      <figcaption>Raspberry Pi: steady frontal face; detection drops as soon as the face turns away.</figcaption>
-    </figure>
-    <figure>
-      <div class="media-slot">ESP32-S3 baseline video<br>(add <code>assets/esp32_baseline.mp4</code>)</div>
-      <figcaption>ESP32-S3: much more side-to-side and up-and-down movement; the box stays on the face.</figcaption>
-    </figure>
-  </div>
+  <figure>
+    <div class="media-slot">Photo of the gimbal<br>(add <code>assets/gimbal.jpg</code>)</div>
+  </figure>
 </section>
 
 <section id="related">
   <h2>Background &amp; Related Work</h2>
-  <!-- TODO: fill in from your proposal. Suggested points below. -->
-  <p><b>Classical detection.</b> Viola&ndash;Jones Haar cascades scan for light/dark patterns and are fast on a CPU, but only reliably detect frontal faces.</p>
-  <p><b>Lightweight neural face detectors.</b> BlazeFace, Ultra-Light-Fast-Generic-Face-Detector, YuNet and SCRFD target mobile and edge devices with small parameter counts.</p>
-  <p><b>TinyML and quantization.</b> Espressif ESP-DL and TensorFlow Lite Micro run int8 networks on microcontrollers; post-training quantization and quantization-aware training trade accuracy for size and speed.</p>
-  <p><b>Knowledge distillation.</b> A small student model is trained to mimic a large teacher (here, YOLO11n-face on a PC).</p>
-</section>
-
-<section id="method">
-  <h2>Method &amp; Evaluation</h2>
-  <p>The tracking controller is frozen across all models so that only the detector changes. Fixed settings on the ESP32-S3: reversed pan, scan levelled at 150°, tracking speed capped at 90&nbsp;°/s, raised exposure, a 3&nbsp;s hold after a miss, and a slow scan with pauses.</p>
-  <h3>Metrics</h3>
+  <!-- TODO: add full references in the report's bibliography -->
+  <p><b>Integer quantization.</b> A tensor is stored as integers plus a scale: <i>real ≈ scale · (q − zero_point)</i>. Int8 is 4× smaller than float32, and on the ESP32-S3 it is also much faster, because the SIMD unit runs int8 multiply-accumulates in parallel while float math is scalar. The cost is accuracy lost to rounding and clipping. We use the integer-arithmetic-only scheme of Jacob et al. (CVPR 2018), and Krishnamoorthi's (2018) whitepaper for PTQ and QAT practice.</p>
+  <p><b>Post-training vs. training-based quantization.</b>
   <ul>
-    <li><b>Speed:</b> detection time (median, p95, p99), tracking loop rate (fps)</li>
-    <li><b>Detection:</b> % of frames with a face, number and length of losses, AP50, recall, false positives</li>
-    <li><b>Centring:</b> median offset from centre (% of half-frame), % of frames with the face in the central quarter, jitter</li>
-    <li><b>Resources:</b> model size, free on-chip RAM</li>
-    <li><b>Motion:</b> mount speed over the previous 0.3&nbsp;s, detection and centring at matched mount speeds</li>
-  </ul>
-  <h3>Three complementary tests</h3>
-  <ol class="steps">
-    <li><b>Replayed video and labelled images.</b> The same recorded frames are streamed into every detector (from file on the Pi, over USB on the ESP32-S3) and checked against labelled face positions.</li>
-    <li><b>Virtual gimbal.</b> Each model sees a 320×240 window cropped from one wide, high-resolution video; the same controller moves the window, and slower models skip frames as they would on the robot.</li>
-    <li><b>Physical tracking rig.</b> The robot faces a monitor showing a face on scripted paths (set speeds, sudden jumps, occlusions), giving pointing error, time on target, max trackable speed and reacquisition time.</li>
-  </ol>
-</section>
-
-<section id="results">
-  <h2>Baseline Results</h2>
-
-  <h3>Detection time</h3>
-  <div class="bar-row"><span>Pi, median</span><div class="bar" style="width:31.6%;background:var(--pi)"></div><span>15.6 ms</span></div>
-  <div class="bar-row"><span>Pi, p99</span><div class="bar" style="width:49.5%;background:var(--pi);opacity:.6"></div><span>24.4 ms</span></div>
-  <div class="bar-row"><span>ESP32-S3, median</span><div class="bar" style="width:91.9%;background:var(--esp)"></div><span>45.3 ms</span></div>
-  <div class="bar-row"><span>ESP32-S3, p99</span><div class="bar" style="width:100%;background:var(--esp);opacity:.6"></div><span>49.3 ms</span></div>
-  <p class="note">The ESP32-S3 is about three times slower, but its timing is very consistent because nothing else runs on the chip.</p>
-
-  <div class="tablewrap">
-  <table>
-    <caption>Table 1. Baseline comparison: Raspberry Pi recording vs. ESP32-S3 recording.</caption>
-    <thead><tr><th>Metric</th><th>Raspberry Pi (Haar cascade)</th><th>ESP32-S3 (ESP-DL MSR+MNP, int8)</th></tr></thead>
-    <tbody>
-      <tr><td>Recording length / frames</td><td class="num">7.9 s / 281</td><td class="num">11.7 s / 208</td></tr>
-      <tr><td>Detector input</td><td>320×240 grayscale</td><td>160×120 colour (first stage)</td></tr>
-      <tr><td>Detection time, median</td><td class="num">15.6 ms</td><td class="num">45.3 ms</td></tr>
-      <tr><td>Detection time, p95 / p99</td><td class="num">22.1 / 24.4 ms</td><td class="num">49.3 / 49.3 ms</td></tr>
-      <tr><td>Tracking loop rate</td><td class="num">≈ 36 fps</td><td class="num">≈ 18 fps</td></tr>
-      <tr><td>Face detected</td><td class="num">99 %</td><td class="num">93 %</td></tr>
-      <tr><td>Times the face was lost</td><td>3 (all single frames)</td><td>13 (all &lt; 0.2 s)</td></tr>
-      <tr><td>Longest gap without a face</td><td class="num">0.09 s</td><td class="num">0.17 s</td></tr>
-      <tr><td>Median offset from centre, horiz. / vert.</td><td class="num">10.0 % / 7.9 %</td><td class="num">12.5 % / 8.8 %</td></tr>
-      <tr><td>Face within central quarter</td><td class="num">95 %</td><td class="num">76 %</td></tr>
-      <tr><td>Median detection score</td><td>6.1 (Haar weight)</td><td>0.87 (probability)</td></tr>
-      <tr><td>Model size</td><td>Classical cascade, no NN</td><td>≈ 190 KB int8 weights</td></tr>
-    </tbody>
-  </table>
-  </div>
-  <p class="note">Offsets are a percentage of half the frame width or height. The central quarter is 80×60 px on the Pi's 640×480 frame and 40×30 px on the ESP32's 320×240 frame.</p>
-
-  <div class="tablewrap">
-  <table>
-    <caption>Table 2. Detection and centring at matched mount speeds (frames with the mount still, under 5 °/s, excluded).</caption>
-    <thead><tr><th>Mount speed</th><th>Raspberry Pi: detected / horiz. offset</th><th>ESP32-S3: detected / horiz. offset</th></tr></thead>
-    <tbody>
-      <tr><td>5&ndash;20 °/s</td><td class="num">99 % / 9.4 %</td><td class="num">98 % / 8.9 %</td></tr>
-      <tr><td>20&ndash;35 °/s</td><td class="num">99 % / 11.2 %</td><td class="num">85 % / 9.1 %</td></tr>
-      <tr><td>35&ndash;50 °/s</td><td>4 frames only</td><td class="num">96 % / 20.9 %</td></tr>
-      <tr><td>Over 50 °/s</td><td>none</td><td class="num">89 % / 25.0 %</td></tr>
-      <tr><td>Fastest mount movement</td><td class="num">46 °/s</td><td class="num">73 °/s</td></tr>
-      <tr><td>Time above 35 °/s</td><td class="num">1 %</td><td class="num">33 %</td></tr>
-    </tbody>
-  </table>
-  </div>
-
-  <h3>Takeaways</h3>
+    <li><i>PTQ</i> picks scales from a small unlabelled calibration set.</li>
+    <li><i>QAT</i> trains with simulated (fake) quantization, passing gradients through the rounding with the straight-through estimator.</li>
+    <li><i>TQT</i> (Jain et al., MLSys 2020) learns the quantization thresholds in the log domain, so power-of-two scales stay powers of two.</li>
+  </ul></p>
+  <p><b>Granularity and scale constraints.</b> Per-channel weight scales fit channels with very different ranges better than one scale per tensor; depthwise convolutions are the usual worst case. ESP-DL restricts the ESP32-S3 to per-tensor power-of-two scales, so rescaling is a bit shift; TFLite allows free per-channel scales.</p>
+  <p><b>Small face detectors.</b>
   <ul>
-    <li>Up to 20&nbsp;°/s the two robots perform the same: ~99&nbsp;% detection, under 10&nbsp;% off centre.</li>
-    <li>As movement increases, the ESP32-S3's network keeps finding the face (89&ndash;96&nbsp;%), but centring drifts to 21&ndash;25&nbsp;% off centre &mdash; its limit is <b>frame rate, not detection</b>.</li>
-    <li>The Pi's limit is the Haar cascade itself: it only sees frontal faces, and on less steady recordings its detection rate fell to 60&nbsp;%.</li>
-  </ul>
+    <li>SCRFD (Guo et al., 2021) and YOLOv5-face (Qi et al., 2021) give state-of-the-art WIDER FACE accuracy at well under 1&nbsp;GFLOP.</li>
+    <li>Espressif's ESPDet-Pico is a YOLO11-based detector built for its chips.</li>
+    <li>Espressif's stock two-stage face model (MSR+MNP) is our baseline.</li>
+  </ul></p>
+  <p><b>Runtimes.</b> ESP-DL with ESP-PPQ (Espressif's fork of OpenPPL PPQ); TensorFlow Lite Micro (David et al., 2021) with Espressif's ESP-NN kernels.</p>
 </section>
 
 <section id="models">
-  <h2>Models Compared</h2>
-  <!-- TODO: fill in as models are trained/tested. Add or remove rows freely. -->
-  <p>Every model below is evaluated with the same frozen controller and the three tests above.</p>
+  <h2>Models</h2>
   <div class="tablewrap">
   <table>
-    <thead><tr><th>Platform</th><th>Model</th><th>Input</th><th class="num">Size</th><th class="num">Latency (median)</th><th class="num">FPS</th><th class="num">AP50</th><th class="num">Centre error</th></tr></thead>
+    <caption>Table 1. Architectures and toolchains. Every model runs on the ESP32-S3.</caption>
+    <thead><tr><th>Model</th><th>Params</th><th>Input</th><th>Toolchain → runtime</th><th>Role</th></tr></thead>
     <tbody>
-      <tr><td>Pi</td><td>Haar cascade (baseline)</td><td>320×240</td><td>&mdash;</td><td class="num">15.6 ms</td><td class="num">36</td><td class="tbd">TBD</td><td class="num">10.0 %</td></tr>
-      <tr><td>ESP32-S3</td><td>ESP-DL MSR+MNP (baseline)</td><td>160×120</td><td class="num">190 KB</td><td class="num">45.3 ms</td><td class="num">18</td><td class="tbd">TBD</td><td class="num">12.5 %</td></tr>
-      <tr><td>Pi</td><td>YuNet</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>ESPDet-Pico 224</td><td>224×224</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>ESPDet-Pico 416</td><td>416×416</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>BlazeFace (TFLM)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>Ultra-Light-Fast (TFLM)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>YuNet (TFLM)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td>SCRFD (TFLM)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>ESP32-S3</td><td><b>Ours:</b> distilled from YOLO11n-face</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>ESP-DL MSR+MNP (stock)</td><td class="num">≈ 190&nbsp;KB int8</td><td>160×120 + 48×48 crops</td><td>vendor → ESP-DL</td><td>Baseline (B0)</td></tr>
+      <tr><td>ESPDet-Pico</td><td class="num">≈ 0.36&nbsp;M</td><td>224×224</td><td><code>esp-detection</code> training → ESP-PPQ → ESP-DL</td><td>Vendor architecture: stock, and retrained by us</td></tr>
+      <tr><td>SCRFD-0.5GF</td><td class="num">≈ 0.57&nbsp;M</td><td class="tbd">TBD (160×128 / 224×160 / 320×256)</td><td>PyTorch PT2E → litert-torch → TFLite Micro + ESP-NN</td><td>Primary</td></tr>
+      <tr><td>YOLOv5n-0.5-face (ReLU)</td><td class="num">≈ 0.45&nbsp;M</td><td>same as SCRFD</td><td>PyTorch PT2E → litert-torch → TFLite Micro + ESP-NN</td><td>Second family</td></tr>
     </tbody>
   </table>
   </div>
-  <p class="note">Optimization methods compared per model: post-training quantization vs. quantization-aware training, per-channel vs. per-tensor scales, and varying input resolution.</p>
+  <p class="note">The landmark branches of SCRFD and YOLOv5-face are removed, and YOLOv5n's SiLU activations are replaced by ReLU. The SCRFD/YOLOv5 input size is the largest multiple of 32 at which SCRFD's PTQ model runs at ≥ 15&nbsp;fps; stride-32 layers need a multiple of 32.</p>
 </section>
 
-<section id="challenges">
-  <h2>Challenges</h2>
-  <p>Most difficulties came from power, connectivity and setup rather than from face detection.</p>
+<section id="quantization">
+  <h2>Quantization Methods</h2>
+  <p>Every quantized variant is 8-bit integer (w8a8) and runs integer-only on the device.</p>
   <ul>
-    <li><b>Power:</b> servo current spikes on shared supplies caused brownouts (the Pi dropped off the network). Fix: higher-current supply and separate servo power.</li>
-    <li><b>ESP32-S3 tracking:</b> reversed pan, a scan pointing at the ceiling, and faces lost to motion blur and backlighting &mdash; fixed with the frozen controller settings above.</li>
-    <li><b>Detector limits:</b> Haar sees only frontal faces; ESP-DL's first stage runs at 160×120; neither robot yet smooths or predicts face position.</li>
+    <li>Batch-norm is folded into the convolutions.</li>
+    <li>Calibration uses the same 500 fixed WIDER FACE training images for both toolchains, in the camera's own format.</li>
+    <li>No extra PTQ refinements are used (bias correction, equalization, AdaRound, mixed precision).</li>
+  </ul>
+  <p>Each float model is first fine-tuned at the deployed input size. Every variant of that model starts from that checkpoint, so the accuracy drop (ΔAP) measures quantization alone.</p>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 2. Exact quantization methods.</caption>
+    <thead><tr><th>ID</th><th>Toolchain</th><th>Method</th><th>Weights</th><th>Activations</th><th>Range / scale estimation</th></tr></thead>
+    <tbody>
+      <tr><td><b>T1</b></td><td>PyTorch PT2E</td><td>PTQ (static)</td><td>int8 symmetric, per-channel <i>or</i> per-tensor, free scales</td><td>int8 asymmetric, per-tensor</td><td>Weights: min/max. Activations: <code>HistogramObserver</code> (range minimising L2 quantization error). One pass over the calibration set.</td></tr>
+      <tr><td><b>T2</b></td><td>PyTorch PT2E</td><td>QAT</td><td>as T1</td><td>as T1</td><td>Fake-quant with straight-through estimator; moving-average min/max ranges (not learned); simulated BN folding. Fine-tuned with labels and the model's detection loss: 10 epochs, SGD (momentum 0.937), lr 1e-4 cosine to 1e-6, observers frozen after epoch 6, BN after epoch 4, no EMA, seed 2026.</td></tr>
+      <tr><td><b>E1</b></td><td>ESP-PPQ</td><td>PTQ</td><td>int8 symmetric, per-tensor, power-of-two</td><td>int8 symmetric, per-tensor, power-of-two</td><td><code>espdl_setting()</code>, <code>calib_algorithm = "percentile"</code>; weights from max |w|. Round-half-up.</td></tr>
+      <tr><td><b>E2</b></td><td>ESP-PPQ</td><td>TQT</td><td>as E1</td><td>as E1</td><td>From E1, learns log2(scale) and weights block by block, minimising float-vs-quantized output MSE. No labels. 500 steps, lr 1e-5, block size 2, <code>int_lambda</code> 0.25.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">T2 and E2 are both training-based, but they are not the same thing. T2 trains end to end with labels; E2 is label-free, block-wise output matching. Espressif documents TQT, not label-based QAT, as its training-based method. Tables that compare them say so.</p>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 3. Experiment rows (all run on the ESP32-S3 unless marked PC).</caption>
+    <thead><tr><th>Row</th><th>Model</th><th>Quantization</th></tr></thead>
+    <tbody>
+      <tr><td>B0</td><td>MSR+MNP, stock</td><td>vendor (stock)</td></tr>
+      <tr><td>P-stock</td><td>ESPDet-Pico, stock face weights</td><td>vendor (stock)</td></tr>
+      <tr><td>P-F</td><td>ESPDet-Pico, retrained</td><td>float32 (PC, reference)</td></tr>
+      <tr><td>P-PTQ / P-TQT</td><td>ESPDet-Pico, retrained</td><td>E1 / E2</td></tr>
+      <tr><td>S-F</td><td>SCRFD-0.5GF</td><td>float32 (PC, reference)</td></tr>
+      <tr><td>S-PC / S-PT</td><td>SCRFD-0.5GF</td><td>T1, per-channel / per-tensor</td></tr>
+      <tr><td>S-QC / S-QT</td><td>SCRFD-0.5GF</td><td>T2, per-channel / per-tensor</td></tr>
+      <tr><td>Y-F</td><td>YOLOv5n-0.5-face</td><td>float32 (PC, reference)</td></tr>
+      <tr><td>Y-PC / Y-QC</td><td>YOLOv5n-0.5-face</td><td>T1 / T2, per-channel</td></tr>
+      <tr><td class="note">Y-PT / Y-QT</td><td class="note">YOLOv5n-0.5-face</td><td class="note">optional, if time allows</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Hypotheses (written before running)</h3>
+  <ul>
+    <li><b>H1</b> Quantization method changes accuracy only: PTQ and QAT variants of a model have the same latency.</li>
+    <li><b>H2</b> QAT recovers most of the PTQ drop, and most of all for the depthwise-heavy SCRFD-0.5GF.</li>
+    <li><b>H3</b> Per-channel beats per-tensor weights, and the gap is largest after PTQ.</li>
+    <li><b>H4</b> At int8, free per-channel scales (TFLite) beat power-of-two per-tensor scales (ESP-DL), and the gap shrinks after QAT/TQT.</li>
+    <li><b>H5</b> Once recall is good enough, tracking quality follows frame rate more than per-frame accuracy.</li>
+    <li><b>H6</b> A single-stage model at higher resolution beats the baseline on small, far faces; the baseline's first stage sees only 160×120.</li>
   </ul>
 </section>
 
+<section id="data">
+  <h2>Data &amp; Training</h2>
+  <p>We use two public sources:</p>
+  <ul>
+    <li><b>WIDER FACE</b>: 12,880 training and 3,226 validation images, about 393&nbsp;k labelled faces in total.</li>
+    <li><b>COCO 2017</b>: only images with no person in them, as background.</li>
+  </ul>
+  <p>COCO images with people are never used, because their faces are unlabelled and the model would learn them as background. All splits are built with seed 2026.</p>
+  <div class="tablewrap">
+  <table>
+    <caption>Table 4. Splits. Counts marked TBD are fixed when the filters run.</caption>
+    <thead><tr><th>Split</th><th>Source and selection</th><th class="num">Images</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td>A-train</td><td>WIDER train, minus A-val and A-cal</td><td class="num">11,092</td><td>Float fine-tuning, QAT, Pico training</td></tr>
+      <tr><td>A-val</td><td>10&nbsp;% of WIDER train, stratified by the 61 event classes</td><td class="num">1,288</td><td>Validation loss, early stopping</td></tr>
+      <tr><td>A-val-op</td><td>A-val after the test filter, + 100 COCO-val negatives</td><td class="tbd">TBD (~300–400) + 100</td><td>Checkpoint choice, operating threshold</td></tr>
+      <tr><td>A-cal</td><td>WIDER train, disjoint from A-val</td><td class="num">500</td><td>PTQ / TQT calibration, both toolchains</td></tr>
+      <tr><td>A-test</td><td>WIDER val, filtered: 1–3 faces, each ≥ 12&nbsp;px at 320×240, none invalid or heavily occluded</td><td class="num">400 + 100 negatives</td><td>Final accuracy only</td></tr>
+      <tr><td>neg-train</td><td>COCO train2017, no <code>person</code>, no face found by YuNet</td><td class="num">3,000</td><td>≈ 21&nbsp;% of training images (background)</td></tr>
+      <tr><td>neg-val / neg-test</td><td>COCO val2017, same filter, checked by hand, disjoint</td><td class="num">100 / 100</td><td>Threshold / false positives per frame</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Faces per size bucket (S &lt; 24&nbsp;px, M 24–64&nbsp;px, L &gt; 64&nbsp;px at 320×240): <span class="tbd">TBD</span>. WIDER val is touched only by A-test, and nothing is tuned on A-test.</p>
+
+  <h3>Image pipeline</h3>
+  <p>The same pipeline is used for training, calibration and test, so every model sees what the camera delivers:</p>
+  <ol>
+    <li>Letterbox to 320×240.</li>
+    <li>Round-trip through RGB565 (5-6-5 bit colour).</li>
+    <li>Letterbox to the model's input size.</li>
+    <li>Normalise: SCRFD (x − 127.5)/128; YOLOv5-face and Pico x/255. On the device this is folded into the int8 input scale.</li>
+  </ol>
+
+  <h3>Training augmentation (SCRFD and YOLOv5n)</h3>
+  <ul>
+    <li>Random zoom crop covering 30–100&nbsp;% of the shorter side.</li>
+    <li>Horizontal flip (p&nbsp;0.5) and HSV jitter (hue ±0.015, saturation ±0.7, value ±0.4).</li>
+    <li>Camera effects: Gaussian blur σ&nbsp;0.1–1.5 (p&nbsp;0.3), motion blur 3–9&nbsp;px (p&nbsp;0.2), sensor noise σ&nbsp;0–8 (p&nbsp;0.3).</li>
+    <li>No mosaic or mixup, because they distort the 1–3-face distribution.</li>
+    <li>Boxes under 6&nbsp;px at the model input are ignored in the loss.</li>
+  </ul>
+  <p>Pico trains in Espressif's Ultralytics-based pipeline, with the matching settings and its default mosaic (switched off for the last 10 epochs).</p>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 5. Training settings. Each model keeps its own loss; nothing is tuned on A-test.</caption>
+    <thead><tr><th>Setting</th><th>Float fine-tune (S, Y)</th><th>QAT (T2)</th><th>Pico (P-F)</th></tr></thead>
+    <tbody>
+      <tr><td>Start</td><td>Published weights (SCRFD <code>500m_bnkps</code>; yolov5-face <code>n-0.5</code>, SiLU→ReLU)</td><td>The float checkpoint</td><td>Espressif pretrained if published, else scratch</td></tr>
+      <tr><td>Loss</td><td>S: Quality Focal + DIoU, ATSS. Y: BCE obj/cls + CIoU, re-fitted anchors</td><td>same</td><td>BCE + CIoU + DFL, task-aligned assigner</td></tr>
+      <tr><td>Epochs</td><td>S 50, Y 100</td><td>10</td><td>300 (100 if pretrained)</td></tr>
+      <tr><td>Optimiser, LR</td><td>SGD 0.937 Nesterov, 0.01 @ batch 64, 3 warm-up epochs, cosine to 1e-4</td><td>SGD, 1e-4 cosine to 1e-6</td><td>SGD, lr0 0.01, lrf 0.01, 3 warm-up epochs</td></tr>
+      <tr><td>Weight decay</td><td>5e-4 (not on BN or bias)</td><td>5e-4</td><td>5e-4</td></tr>
+      <tr><td>Batch</td><td>64</td><td>64</td><td>128</td></tr>
+      <tr><td>EMA / AMP</td><td>EMA 0.9999 / on</td><td>off / off</td><td>on / on</td></tr>
+      <tr><td>Stopping</td><td>Best A-val-op AP50; stop after 15 epochs without improvement</td><td>Best fake-quant A-val-op AP50; observers frozen after epoch 6, BN after 4</td><td>patience 30</td></tr>
+      <tr><td>Search</td><td>LR ∈ {0.005, 0.01, 0.02}, 10-epoch probe, chosen on A-val-op</td><td>none</td><td>none</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Before any quantization, each float port must come within 1 point of its published WIDER FACE Easy / Medium / Hard accuracy at 640&nbsp;px (SCRFD-0.5GF: 90.57 / 88.12 / 68.51). Each row is trained once with seed 2026, so the confidence intervals cover test-set sampling, not training variance.</p>
+</section>
+
+<section id="evaluation">
+  <h2>Evaluation</h2>
+  <ol class="steps">
+    <li><b>Open loop (accuracy, speed, memory).</b> The same test images are streamed over USB to each model on the device, with the camera and servos idle.
+      <ul>
+        <li>Accuracy: AP50 with a 95&nbsp;% bootstrap CI and AP50:95. Recall and false positives per no-face frame are measured at a threshold chosen on A-val for ≤ 0.05 FP/frame. Recall is also reported by face size.</li>
+        <li>Speed: per-stage latency (median, p95, p99) over ≥ 500 frames after 20 warm-up frames.</li>
+        <li>Memory: model size, working memory, minimum free internal RAM.</li>
+      </ul></li>
+    <li><b>Closed loop: physical rig.</b> The robot faces a monitor showing a face moving horizontally at three sine speeds, plus a 15° step and a 2&nbsp;s occlusion, with 3 trials each. Reported: RMS pointing error, time on target, lock ratio, reacquire time.</li>
+    <li><b>Live recordings.</b> Labelled videos of each model tracking a person (qualitative).</li>
+  </ol>
+  <p><b>Control held constant.</b>
+  <ul>
+    <li>One firmware image for every model, with no model compiled in. Every model, stock ones included, is deployed by the same command: it erases the model partition, writes a single-model package (model files and a manifest), resets the board and verifies what loaded. The device boots straight into that model, and free memory must match a fixed reference before any measurement.</li>
+    <li>Each model's buffers go in the fastest memory that fits: tensor arena in internal SRAM if possible, weights copied to PSRAM.</li>
+    <li>Tracker gains, speed limits and the filter setting are frozen before the first measurement and identical for every model.</li>
+  </ul></p>
+</section>
+
+<section id="results">
+  <h2>Results</h2>
+  <!-- TODO: fill from results/*.score.json and compare.py output; keep CIs -->
+  <div class="tablewrap">
+  <table>
+    <caption>Table 6. Open-loop results on A-test, on the ESP32-S3.</caption>
+    <thead><tr><th>Row</th><th class="num">AP50 [95% CI]</th><th class="num">ΔAP vs float</th><th class="num">Recall @ op.</th><th class="num">FP / frame</th><th class="num">Detect median / p95 (ms)</th><th class="num">Loop fps</th><th class="num">Model size</th><th class="num">Min free internal RAM</th><th>Arena / weights</th></tr></thead>
+    <tbody>
+      <tr><td>B0</td><td class="tbd">TBD</td><td>&mdash;</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD (45.3 checkpoint)</td><td class="tbd">TBD (≈18 checkpoint)</td><td class="num">≈ 190&nbsp;KB</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>P-stock</td><td class="tbd">TBD</td><td>&mdash;</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>P-PTQ</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>P-TQT</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>S-PC</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>S-PT</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>S-QC</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>S-QT</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>Y-PC</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>Y-QC</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Float references (PC): P-F <span class="tbd">TBD</span>, S-F <span class="tbd">TBD</span>, Y-F <span class="tbd">TBD</span> AP50 on A-test.</p>
+
+  <div class="grid2">
+    <figure>
+      <div class="media-slot">Figure 1. AP50 vs. detect latency (Pareto), bubble size = working memory<br>(add <code>assets/pareto.png</code>)</div>
+    </figure>
+    <figure>
+      <div class="media-slot">Figure 2. ΔAP by method: PTQ / QAT / TQT × per-channel / per-tensor / power-of-two<br>(add <code>assets/quant_drop.png</code>)</div>
+    </figure>
+    <figure>
+      <div class="media-slot">Figure 3. Recall by face size (S &lt; 24&nbsp;px, M 24–64&nbsp;px, L &gt; 64&nbsp;px)<br>(add <code>assets/recall_size.png</code>)</div>
+    </figure>
+    <figure>
+      <div class="media-slot">Figure 4. Rig RMS pointing error vs. target speed<br>(add <code>assets/closed_loop.png</code>)</div>
+    </figure>
+  </div>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 7. Closed loop on the physical rig (mean ± std over 3 trials; same frozen controller for every row).</caption>
+    <thead><tr><th>Row</th><th class="num">RMS error, slow / mid / fast sine (°)</th><th class="num">Time on target (%)</th><th class="num">Lock ratio (%)</th><th class="num">Step settle (s)</th><th class="num">Reacquire after occlusion (s)</th></tr></thead>
+    <tbody>
+      <tr><td>B0</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>P-stock</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>Best P (ours)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>Best S</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+      <tr><td>Best Y</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <div class="media-slot">Baseline B0 tracking video<br>(add <code>assets/b0_tracking.mp4</code>)</div>
+      <figcaption>B0, frozen controller.</figcaption>
+    </figure>
+    <figure>
+      <div class="media-slot">Best quantized model tracking video<br>(add <code>assets/best_tracking.mp4</code>)</div>
+      <figcaption class="tbd">TBD</figcaption>
+    </figure>
+  </div>
+
+  <h3>Findings</h3>
+  <!-- TODO: one bullet per hypothesis: held / did not hold, with the numbers -->
+  <ul class="tbd">
+    <li>H1–H6: to be filled in from Tables 6–7.</li>
+  </ul>
+
+  <details>
+    <summary>Midterm checkpoint: baseline B0 on the robot (before the Kalman filter)</summary>
+    <p>Free-hand tracking, 11.7&nbsp;s / 208 frames, every frame logged:</p>
+    <ul>
+      <li>Detection: 45.3&nbsp;ms median (49.3&nbsp;ms p99), ≈ 18&nbsp;fps.</li>
+      <li>Face found in 93&nbsp;% of frames; 13 misses, all under 0.2&nbsp;s.</li>
+      <li>At least 189&nbsp;KB of on-chip RAM free.</li>
+      <li>As the mount moved faster, detection held at 89–96&nbsp;% but centring drifted to 21–25&nbsp;% off centre. That points to frame rate, not detection, as the limit, which is what motivated the Kalman filter.</li>
+    </ul>
+    <p>A Raspberry Pi with an OpenCV Haar cascade was recorded as an outside reference: 15.6&nbsp;ms, 36&nbsp;fps, frontal faces only. It is not part of the quantization study.</p>
+  </details>
+</section>
+
 <section id="limitations">
-  <h2>Limitations &amp; Future Work</h2>
-  <p>The baseline recordings come from separate sessions, and the Pi's best clip is a steady frontal face with little fast movement, so the midterm comparison is indicative. The replayed-video, virtual-gimbal and physical-rig tests remove these differences.</p>
-  <p>Neither robot currently filters the face position. A Kalman filter to smooth detections and predict the next position should help the ESP32-S3 offset its lower frame rate; it will then be frozen for all models like the rest of the controller.</p>
-  <!-- TODO: add final limitations, failure cases and conclusions -->
+  <h2>Limitations</h2>
+  <ul>
+    <li><b>The test sets are not from this camera.</b> Open-loop accuracy is on WIDER FACE and COCO; the OV2640 only enters the closed-loop tests.</li>
+    <li><b>The baseline confounds runtime, quantization scheme and architecture.</b> Single-variable conclusions come only from comparisons within one model (for example S-PC vs. S-QC).</li>
+    <li><b>TQT is not QAT.</b> E2 and T2 differ in labels and in training scope, not only in scale constraints.</li>
+    <li><b>The rig uses commanded servo angles and a face on a monitor.</b> Servo lag is included in the error, and the target is 2-D.</li>
+    <li><b>The Kalman filter made tracking worse on the robot.</b> It estimated the face's direction from the servos' commanded angle, which leads the real angle by the servo lag. While the mount moved, that error looked like face motion, and the filter's prediction pushed the mount further: overshoot and jerky reversals. The proportional controller (gain 0.6) is used for every model instead. Details: experiment plan §8.2.</li>
+  </ul>
+  <!-- TODO: add failure cases and conclusions -->
 </section>
 
 <section id="reproduce">
   <h2>Reproduce</h2>
-  <p>Full setup instructions, firmware, logging and analysis scripts are in the <a href="#">GitHub repository</a> <!-- TODO link -->.</p>
-  <pre># clone
-git clone https://github.com/YOUR-USER/YOUR-REPO.git
-cd YOUR-REPO
-# see README.md for Raspberry Pi and ESP32-S3 setup</pre>
+  <p>Firmware, host tools, training notebooks and the full experiment plan (<code>docs/EXPERIMENT_PLAN.md</code>) are in the <a href="https://github.com/briplomo1/pan-tilt-camera">GitHub repository</a>.</p>
+  <pre>git clone https://github.com/briplomo1/pan-tilt-camera.git
+cd pan-tilt-camera
+pio run -t upload                                  # firmware (ESP-IDF 6.1, PlatformIO espressif32@7.1.3)
+python -m venv .venv &amp;&amp; .venv/Scripts/activate
+pip install -r tools/requirements.txt
+python tools/link/ping.py                          # link check
+python tools/bench/run_bench.py data/a/test --gt data/a/test/gt.json --model &lt;id&gt;
+python tools/eval/score.py results/&lt;run&gt;.jsonl --gt data/a/test/gt.json
+# see docs/USAGE.md for every tool</pre>
 </section>
 
 </main>
@@ -292,7 +438,7 @@ cd YOUR-REPO
 <footer>
   <div class="wrap">
     Joshua Cherry &amp; Bryan Palomo &middot; University of Texas at San Antonio &middot; 2026<br>
-    Generative AI disclosure: AI tools were used to help build this webpage. <!-- edit to reflect your actual use -->
+    Generative AI disclosure: AI tools were used to help build this webpage and the project tooling. <!-- edit to reflect your actual use -->
   </div>
 </footer>
 

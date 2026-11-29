@@ -11,6 +11,7 @@
 struct LoadReport {
     bool ok = false;
     uint32_t loadUs = 0;
+    HeapSnapshot before;   // free heap just before loading: the same for every row on one firmware
     MemoryUsage memory;
 };
 

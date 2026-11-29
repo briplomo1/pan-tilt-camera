@@ -33,6 +33,7 @@ bool BenchService::handle(const RxPacket &packet, proto::Mode mode) {
     switch (packet.type()) {
     case proto::MsgType::ListModels: listModels(); return true;
     case proto::MsgType::LoadModel: loadModel(packet); return true;
+    case proto::MsgType::ModelStatus: sendModelInfo(slot_.lastLoad()); return true;
     case proto::MsgType::SetThreshold: setThreshold(packet); return true;
     case proto::MsgType::Infer: infer(packet, mode); return true;
     case proto::MsgType::Capture: capture(packet); return true;
@@ -81,7 +82,12 @@ void BenchService::sendModelInfo(const LoadReport &report) {
         msg.inputWidth = info.inputWidth;
         msg.inputHeight = info.inputHeight;
         msg.modelBytes = static_cast<uint32_t>(info.modelBytes);
+        msg.weightsPlacement = static_cast<uint8_t>(info.weightsPlacement);
+        msg.weightsAddress = static_cast<uint32_t>(info.weightsAddress);
+        msg.internalWorkingBudget = static_cast<uint32_t>(info.internalWorkingBudget);
     }
+    msg.freeInternalBefore = static_cast<uint32_t>(report.before.freeInternal);
+    msg.freePsramBefore = static_cast<uint32_t>(report.before.freePsram);
     msg.loadUs = report.loadUs;
     msg.internalBytes = report.memory.internalBytes;
     msg.psramBytes = report.memory.psramBytes;

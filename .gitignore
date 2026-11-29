@@ -13,3 +13,4 @@ __pycache__/
 /data/
 .ipynb_checkpoints/
 managed_components/
+/local/

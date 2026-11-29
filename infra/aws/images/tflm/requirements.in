@@ -1,0 +1,15 @@
+# SCRFD-0.5GF and YOLOv5n-0.5-face: float training, PT2E PTQ/QAT, conversion to int8 .tflite
+# (docs/EXPERIMENT_PLAN.md §0.2 T1/T2). Locked into requirements.lock by tools/aws/lock_images.py.
+torch==2.10.0
+torchvision==0.25.0
+litert-torch==0.10.0          # formerly ai-edge-torch: PT2E quantizer + PyTorch -> LiteRT/TFLite
+onnx
+onnxruntime
+onnx2torch==1.5.15            # SCRFD's released weights are ONNX
+opencv-python-headless
+pillow
+numpy
+scipy
+tqdm
+pyyaml
+boto3                         # tasks fetch code/inputs and upload outputs (tools/train/tasksync.py)
