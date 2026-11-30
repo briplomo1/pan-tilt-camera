@@ -7,6 +7,7 @@
 #include "dl_detect_msr_postprocessor.hpp"
 #include "dl_image_preprocessor.hpp"
 #include "dl_model_base.hpp"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "models/Placement.h"
@@ -89,19 +90,55 @@ EspDlDetector::EspDlDetector(const RowManifest &row, RowFiles files) : files_(st
 
 EspDlDetector::~EspDlDetector() = default;
 
+namespace {
+// While a model is built, plain malloc()/new goes to PSRAM: dl::Model's many small objects would
+// otherwise land inside the largest internal block and split it before the working memory, the
+// one allocation that asks for internal RAM explicitly, is requested (P-stock: 159 KB block -> 39 KB)
+struct SmallAllocsToPsram {
+    SmallAllocsToPsram() { heap_caps_malloc_extmem_enable(0); }
+    ~SmallAllocsToPsram() { heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); }
+};
+
+std::unique_ptr<dl::Model> buildModel(const ModelBlob &blob, size_t internalBudget) {
+    SmallAllocsToPsram guard;
+    // The bytes are already in RAM where the rule put them: param_copy = false uses them in place
+    // (the loader still copies if a file isn't 16-byte aligned, which pack_models.py prevents)
+    return std::make_unique<dl::Model>(reinterpret_cast<const char *>(blob.data().data()),
+                                       fbs::MODEL_LOCATION_IN_FLASH_RODATA, static_cast<int>(internalBudget),
+                                       dl::MEMORY_MANAGER_GREEDY, nullptr, false);
+}
+
+// ESP-DL doesn't fail a build whose working memory couldn't be allocated: the tensors stay null
+bool tensorsAllocated(dl::Model &model) {
+    for (const auto &[name, tensor] : model.get_inputs())
+        if (!tensor || !tensor->data) return false;
+    for (const auto &[name, tensor] : model.get_outputs())
+        if (!tensor || !tensor->data) return false;
+    return true;
+}
+} // namespace
+
 bool EspDlDetector::buildStage(const ModelBlob &blob, float scoreThr, float nmsThr, int topK, int index) {
-    // Working memory: internal SRAM as far as the rule allows, measured now, after any earlier stage
-    size_t internalBudget = internalWorkingBudget();
+    // Working memory: internal SRAM as far as the rule allows. Whatever dl::Model still allocates
+    // internally before it asks for the working block must not be counted in the budget (ESP-DL
+    // crashes rather than fall back when the block isn't there). So build once without internal
+    // working memory, measure with the model's own objects in place, and build again with that
+    // budget. The second build repeats the first one's allocations.
+    size_t internalBudget = 0;
+    {
+        auto probe = buildModel(blob, 0);
+        if (!probe->get_fbs_model()) {
+            ESP_LOGE(TAG, "Stage %d: not a valid .espdl file", index);
+            return false;
+        }
+        internalBudget = internalWorkingBudget();
+    }
     info_.internalWorkingBudget += internalBudget;
 
     Stage stage;
-    // The bytes are already in RAM where the rule put them: param_copy = false uses them in place
-    // (the loader still copies if a file isn't 16-byte aligned, which pack_models.py prevents)
-    stage.model = std::make_unique<dl::Model>(reinterpret_cast<const char *>(blob.data().data()),
-                                              fbs::MODEL_LOCATION_IN_FLASH_RODATA, static_cast<int>(internalBudget),
-                                              dl::MEMORY_MANAGER_GREEDY, nullptr, false);
-    if (!stage.model->get_fbs_model()) {
-        ESP_LOGE(TAG, "Stage %d: not a valid .espdl file", index);
+    stage.model = buildModel(blob, internalBudget);
+    if (!stage.model->get_fbs_model() || !tensorsAllocated(*stage.model)) {
+        ESP_LOGE(TAG, "Stage %d: working memory not allocated (internal budget %zu B)", index, internalBudget);
         return false;
     }
     stage.model->minimize();

@@ -59,10 +59,14 @@ Tags:
   and pre-load heap in `ModelInfo` (protocol v3)
 - [x] [pc] `tools/models/deploy.py`; `--expect-row` in `run_bench.py` and `live_view.py`; summaries link the deploy record
 - [x] [pc] Row packages `models/B0/` and `models/P-stock/` (Espressif's stock files, MIT licence)
-- [ ] [board] Flash the bench firmware (`pio run -t upload`; close every live view first), then `deploy.py models/B0`
-- [ ] [board] B0 from the partition vs the compiled-in 36.6 ms: expect faster (working memory now in internal SRAM
-  where it fits); record both, and the reference heap (`build/deploy/reference.json`)
-- [ ] [board] P-stock deployed and tracking in the live view
+- [x] [board] Flash the bench firmware, then `deploy.py models/B0` (2026-11-29). P-stock first boot-looped: ESP-DL's
+  small objects split the internal block before its working memory was allocated, and ESP-DL crashes instead of
+  falling back. Fixed in `EspDlDetector.cpp`: small allocations go to PSRAM while a model builds, the budget is
+  measured after a probe build, and an unallocated model fails the load instead of panicking. Both rows now get
+  the full 124 KB internal working budget and match one heap reference (internal 200,763 B before loading)
+- [x] [board] B0 from the partition: detect median 32.2 ms (p95 32.6) on 30 frames vs the compiled-in 36.6 ms,
+  faster as expected with the working memory in internal SRAM. P-stock: 111.3 ms (p95 112.2)
+- [ ] [board] P-stock tracking in the live view
 
 **Done when:** B0 and P-stock both deploy with `deploy.py` alone, pass every check, and B0's timing against the
 compiled-in baseline is explained.
