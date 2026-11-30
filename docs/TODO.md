@@ -17,7 +17,10 @@ EXPERIMENT_PLAN.md (§12, §13 and the result tables) as you go.
 Tags:
 - **[board]** needs the ESP32-S3 on USB (COM9)
 - **[pc]** laptop only
-- **[aws]** runs as a SageMaker job (`python tools/aws/jobs.py run <job>`, jobs in `infra/aws/jobs.yaml`)
+- **[sm]** SageMaker training job on ml.g5.2xlarge: only training and quantization (`python tools/aws/jobs.py run <job>`,
+  `infra/aws/jobs.yaml`)
+- **[task]** container task on ECS Fargate, CPU: dataset build and checks (`python tools/aws/tasks.py run <task>`,
+  `infra/aws/tasks.yaml`)
 - **[you]** needs a person in front of the camera
 
 ---
@@ -68,26 +71,28 @@ compiled-in baseline is explained.
 
 ## CP1b. AWS infrastructure and images (Nov 30)
 
-- [x] [pc] Stack `infra/aws/stack.yaml` (bucket, ECR repos, SageMaker role, CodeBuild); tools `tools/aws/infra.py`,
-  `images.py`, `jobs.py`; images `infra/aws/images/{tflm,esp}` with locked dependencies; jobs in `infra/aws/jobs.yaml`
-- [ ] [pc] `aws login`, then `python tools/aws/infra.py deploy`
-- [ ] [aws] `python tools/aws/images.py build all` (records digests in `infra/aws/images.json`; commit it)
-- [ ] [aws] `jobs.py run envcheck-tflm --wait` and `envcheck-esp --wait`: every import, CUDA, GPU matmul
+- [x] [pc] Stack `infra/aws/stack.yaml`: bucket, ECR repos, SageMaker role, CodeBuild image builds, ECS Fargate
+  cluster + task roles; tools `tools/aws/{infra,images,jobs,tasks}.py`; images `infra/aws/images/{tflm,esp}` (locked)
+- [x] [pc] `python tools/aws/infra.py deploy`: stack `pan-tilt` created in us-east-1 (2026-11-29)
+- [x] [pc] `python tools/aws/images.py build all` (CodeBuild, ~5 min each): `tflm-7ee88e3734c3`, `esp-be8861d102c8`,
+  digests in `infra/aws/images.json` (2026-11-29)
+- [x] [task] `envcheck-tflm` and `envcheck-esp` on Fargate: every import OK (2026-11-29). Note: torchao 0.18 skips
+  its C++ kernels on torch 2.10 (low-bit kernels only; the int8 PT2E path is pure Python; smoke-tflm confirms).
+  Each SageMaker job re-checks CUDA in its preflight
 
-**Done when:** both images pass envcheck on a GPU instance.
+**Done when:** both images pass envcheck.
 
 ---
 
 ## CP2. Datasets (§0.3.1–0.3.3) (Nov 30 – Dec 2; in parallel with CP1)
 
-- [ ] [aws] `data-prep` processing job (`tools/data/build_dataset.py`): WIDER FACE from its mirror, COCO annotations +
-  only the no-person images needed, every split of §0.3.2 → `s3://<bucket>/data/v1/` with checksums
-- [ ] [pc] `prepare_wider.py`: add A-val (10 %, stratified by event) and A-val-op (test filter), keep A-cal (500) and
-  A-test (400); 6 px ignore regions for training labels
-- [ ] [pc] `tools/data/coco_negatives.py`: no-`person` images, YuNet filter ≥ 0.3 → neg-train 3,000, neg-val 100,
-  neg-test 100 (val ones checked by hand with `label.py`)
-- [ ] [aws] (same job) offline RGB565 round trip on every split; YOLO-format copy for Pico (empty label files for negatives)
-- [ ] [pc] Download A-test, A-val-op, A-cal and the negatives to the laptop (`data/a/`) for the board runs
+- [x] [task] `data-build` → **`s3://<bucket>/data/v3/`** (2026-11-29, ~6 min): A-train 11,088 / A-val 1,289 /
+  A-val-op 614 + 100 neg / A-cal 500 / A-test 400 + 100 neg / neg-train 3,000; counts in `data/v3/stats.json`.
+  YuNet negative filter at 0.7 (v1 at 0.3 dropped 26-31 % of no-person COCO images, mostly hard negatives)
+- [x] [pc] neg-val / neg-test checked by eye (contact sheets): one sculpted human bust replaced
+  (`HAND_REJECTED` in the builder); v1 and v2 are superseded and unused
+- [ ] [pc] Download A-test, A-val-op and A-cal (+ their negatives, ~1,700 images) to the laptop for the board runs;
+  `run_bench.py` needs a `--split <splits/x.json>` option to stream only that split's images
 - [ ] [pc] `notebooks/01_datasets.ipynb`: counts per split and per size bucket, sample grids
 
 **Done when:** every split in §0.3.2 exists with the stated sizes, the counts are in the notebook, and the small
@@ -97,11 +102,13 @@ sets are on the laptop.
 
 ## CP3. Training and quantization toolchains (§0.2) (Dec 1–3)
 
-- [ ] [aws] `smoke-tflm` (`tools/train/smoke_tflm.py`): tiny conv model through T1 and T2 (per-channel and
-  per-tensor) → int8 `.tflite`; confirm the observers listed in §0.2 in the pinned litert-torch, correct §0.2 if they differ;
-  fidelity fake-quant PyTorch vs the TFLite interpreter within one quantization step
-- [ ] [aws] `smoke-esp` (`tools/train/smoke_esp.py`): the same tiny model through E1 and E2 → `.espdl`
-- [ ] [pc] Shared training code (`tools/train/`): data loader with §0.3.3–0.3.4, loss hooks, export, per-epoch logs
+- [x] [task] `smoke-tflm` (2026-11-29): T1 / T2 x per-channel / per-tensor → fully int8 `.tflite` (int8 NHWC I/O,
+  23–26 KB), granularity as configured, fidelity vs TFLite reference kernels: PTQ 100 % within 1 step, QAT 99.96 %
+  (mean 0.1 step). Found and fixed: conversion needs `quant_config` (else float kernels), torch 2.10 export shim,
+  dynamic batch (`tools/train/pt2e.py`)
+- [x] [task] `smoke-esp` (2026-11-29): E1 / E2 → `.espdl`, all scales power of two, SNR 38–45 dB
+- [ ] [pc] Row recipes (`infra/aws/rows/`, §0.2.1 rule 1) and the shared training code (`tools/train/`): data loader
+  with §0.3.3–0.3.4, losses, the common evaluator (rule 3), simulated int8 AP on full WIDER val (rule 4), per-epoch logs
 
 **Done when:** a PyTorch model reaches int8 `.tflite` by T1 and T2, and `.espdl` by E1 and E2, and matches on the PC.
 
@@ -123,13 +130,13 @@ sets are on the laptop.
 
 ## CP5. Float models and the input size (Dec 2–6)
 
-- [ ] [aws] S port (`scrfd_500m_bnkps`, landmarks removed) and Y port (`yolov5n-0.5`, landmarks removed, SiLU →
+- [ ] [pc] S port (`scrfd_500m_bnkps`, landmarks removed) and Y port (`yolov5n-0.5`, landmarks removed, SiLU →
   ReLU); export check: every op int8-convertible and supported by TFLM
-- [ ] [aws] Port check at 640 on full WIDER val (Easy/Medium/Hard) within 1 point of the published numbers
-- [ ] [aws]+[board] **Input size:** pretrained S, T1 at 160×128 / 224×160 / 320×256, deploy each, latency only;
+- [ ] [task] `port-check`: at 640 on full WIDER val (Easy/Medium/Hard) within 1 point of the published numbers
+- [ ] [task]+[board] **Input size** (`size-probe`): pretrained S, T1 at 160×128 / 224×160 / 320×256, deploy each, latency only;
   pick the largest with detect ≤ 66 ms; record in §0.1
-- [ ] [aws] LR probe (§0.3.5), then train S-F and Y-F at that size; record A-val-op AP50 per epoch
-- [ ] [aws] P-F: `espdet_run.py` at 224×224 on the YOLO-format A-train + neg-train (§0.3.5 settings); export ONNX
+- [ ] [sm] LR probe (§0.3.5), then train S-F and Y-F at that size; record A-val-op AP50 per epoch
+- [ ] [sm] P-F: `espdet_run.py` at 224×224 on the YOLO-format A-train + neg-train (§0.3.5 settings); export ONNX
 - [ ] [pc] Fix the notebook headers (`14_scrfd_500m`, `20_teacher`, the deferred ones) to the §0.1 row IDs; create
   `15_yolov5n_face.ipynb` and `16_espdet_pico.ipynb`
 
@@ -139,13 +146,13 @@ sets are on the laptop.
 
 ## CP6. Quantize, deploy and measure every row (Dec 5–9)
 
-- [ ] [aws] S-PC, S-PT (T1); S-QC, S-QT (T2); Y-PC (T1); Y-QC (T2); P-PTQ (E1); P-TQT (E2)
+- [ ] [sm] S-PC, S-PT (T1); S-QC, S-QT (T2); Y-PC (T1); Y-QC (T2); P-PTQ (E1); P-TQT (E2)
 - [ ] [board] For each row, B0 and P-stock included: `deploy.py models/<row>`, then
   `run_bench.py data/a/val_op --expect-row <row> --threshold 0.05 --tag val_op` (operating point) and
   `run_bench.py data/a/test --expect-row <row> --threshold 0.05 --tag a_test`
 - [ ] [pc] `score.py` with `--cal-run` on the val_op run; `compare.py --baseline B0 --paired B0`
 - [ ] [pc] Paired tests: S-QC vs S-PC, S-PC vs S-PT, S-QC vs S-QT, Y-QC vs Y-PC, P-TQT vs P-PTQ, P-PTQ vs P-stock
-- [ ] [aws]+[board] If time allows: Y-PT, Y-QT; a second seed for S-PC and S-QC
+- [ ] [sm]+[board] If time allows: Y-PT, Y-QT; a second seed for S-PC and S-QC
 
 **Done when:** Table 6 (page) and the §9 rows are filled from named result files, with CIs.
 

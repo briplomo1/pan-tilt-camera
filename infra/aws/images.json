@@ -1,0 +1,18 @@
+{
+  "esp": {
+    "uri": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-esp@sha256:66e7cf4966374c603f09eb6c39781ae48f74680fc24c26d5c95350dd642a237b",
+    "repository": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-esp",
+    "tag": "esp-eed9e5e07fb5",
+    "digest": "sha256:66e7cf4966374c603f09eb6c39781ae48f74680fc24c26d5c95350dd642a237b",
+    "python": "3.11",
+    "recorded": "2026-11-29 17:50:13"
+  },
+  "tflm": {
+    "uri": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-tflm@sha256:28fd5fa0ff8a6d8579d36e8eeda241124d00e18b370d7574184ca70885a139a1",
+    "repository": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-tflm",
+    "tag": "tflm-b11f64a74190",
+    "digest": "sha256:28fd5fa0ff8a6d8579d36e8eeda241124d00e18b370d7574184ca70885a139a1",
+    "python": "3.12",
+    "recorded": "2026-11-29 17:45:20"
+  }
+}

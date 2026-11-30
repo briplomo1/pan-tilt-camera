@@ -32,6 +32,8 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Job logs carry progress bars and non-ASCII text; a Windows console code page must not crash on them
+sys.stdout.reconfigure(errors="replace")
 
 from tools.aws.common import (INFRA, JOBS_RECORD, ROOT, append_record, bucket, client, images,  # noqa: E402
                               now, s3_uri, stack_outputs)

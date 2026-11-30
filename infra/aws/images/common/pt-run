@@ -32,7 +32,10 @@ echo "pt-run: $(cat /opt/code/CODE_VERSION 2>/dev/null || echo unknown) | image 
 if [ "${PT_KIND:-}" = "task" ]; then
     # Fargate has no runtime limit of its own: enforce the task's here
     python -m tools.train.tasksync pull
-    timeout "${PT_MAX_RUNTIME_S:-7200}" python -u -m "$@"
-    exec python -m tools.train.tasksync push
+    # Push the output even when the module fails: its report says why
+    status=0
+    timeout "${PT_MAX_RUNTIME_S:-7200}" python -u -m "$@" || status=$?
+    python -m tools.train.tasksync push
+    exit "$status"
 fi
 exec python -u -m "$@"

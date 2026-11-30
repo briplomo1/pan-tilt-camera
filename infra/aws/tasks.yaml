@@ -15,7 +15,7 @@ defaults:
   memory: 16384
   ephemeral_gb: 50          # Fargate disk, 21-200 GiB
   max_runtime_h: 2          # enforced inside the container (pt-run) and by tools/aws/tasks.py wait
-  data: data/v1
+  data: data/v3
 
 tasks:
   # --- After an image build: imports and versions on CPU (each SageMaker job re-checks the GPU) --
@@ -40,13 +40,13 @@ tasks:
   data-build:
     image: tflm
     module: tools.data.build_dataset
-    args: [--version, v1]
-    cpu: 16384
-    memory: 65536
-    ephemeral_gb: 150
-    max_runtime_h: 6
-    output: data/v1
-    status: planned
+    args: [--version, v3]
+    cpu: 16384              # YuNet filter over ~4,400 COCO candidates runs in parallel processes
+    memory: 32768           # COCO train annotations are ~450 MB of JSON
+    ephemeral_gb: 60        # ~2 GB downloads + ~2 GB unpacked + ~3 GB output
+    max_runtime_h: 3
+    output: data/v3
+    status: ready
 
   # --- Toolchain checks (CP3) and pre-training checks (CP5): small, CPU is enough ----------------
   smoke-tflm:
@@ -55,14 +55,14 @@ tasks:
     cpu: 8192
     memory: 32768
     max_runtime_h: 1
-    status: planned
+    status: ready
   smoke-esp:
     image: esp
     module: tools.train.smoke_esp           # tiny model: E1 + E2 -> .espdl
     cpu: 8192
     memory: 32768
     max_runtime_h: 1
-    status: planned
+    status: ready
   port-check:
     image: tflm
     module: tools.train.port_check          # S and Y ports vs published WIDER Easy/Medium/Hard (inference only)

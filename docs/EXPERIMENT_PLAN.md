@@ -60,8 +60,9 @@ The final report is due within two weeks, so the study is narrowed to one questi
 Each float model (F) is first fine-tuned at the deployed input size, on the same data, with the same seed. Every quantized row of that model then starts from that float checkpoint, so ΔAP measures quantization alone. P-stock vs P-PTQ shows what retraining on our data does with Espressif's quantizer held fixed.
 
 **Input size.**
-- Pico stays at 224×224, the size of the stock model, so P-stock and P-* compare directly.
-- S and Y share one size, which must be a multiple of 32: SCRFD and YOLOv5 have stride-32 layers with upsample-and-concat, which breaks at 240, 168 or 120 rows.
+- P-stock stays at 224×224, the vendor's size.
+- Our P-* rows are retrained at **the same input size as S and Y** (decided 2026-11-29), so resolution doesn't confound the comparison between architectures. esp-detection supports rectangular inputs (`size=[h, w]`).
+- S, Y and P-* share one size, which must be a multiple of 32: SCRFD and YOLOv5 have stride-32 layers with upsample-and-concat, which breaks at 240, 168 or 120 rows.
 - Use the largest of 160×128, 224×160 and 320×256 at which `S-PC` detects in ≤ 66 ms (≥ 15 fps), measured first.
 - The device letterboxes the 320×240 camera frame into it (scale, pad black).
 
@@ -146,7 +147,15 @@ The quantizer is litert-torch's `PT2EQuantizer` (the package was renamed from ai
 | Weights, per-tensor rows | int8 [−127, 127], **per-tensor symmetric** | `MinMaxObserver` | Fake-quant with `MovingAverageMinMaxObserver` |
 | Bias | int32, scale = s_input · s_weight | from the above | from the above |
 
-Scales are arbitrary real numbers (not powers of two). TFLite stores per-tensor conv weights as per-axis with identical scales, so PT and PC rows run the same kernels at the same speed (GH1).
+Scales are arbitrary real numbers (not powers of two). PT and PC rows run the same kernels at the same speed (GH1).
+
+**Verified by `smoke-tflm` (2026-11-29, `tools/train/pt2e.py`, litert-torch 0.10 / torchao 0.18 / torch 2.10):**
+- The observers above are exactly litert-torch's `get_symmetric_quantization_config`.
+- The quantizer must also be passed to the converter (`litert_torch.convert(..., quant_config=QuantConfig(pt2e_quantizer=...))`). Without it the `.tflite` keeps float kernels and float32 weights wrapped in QUANTIZE/DEQUANTIZE.
+- With it, the graph is fully int8, including int8 input and output in NHWC layout. Weights are per-channel or per-tensor as configured.
+- Fidelity against TFLite reference kernels, which ESP-NN matches: PTQ 100 % of values within 1 step; QAT 99.96 % within 1 step, mean 0.1 step.
+
+**Verified by `smoke-esp`:** E1 and E2 export `.espdl` with every scale a power of two; output SNR against the float model is 38–45 dB.
 
 **T1: Post-training quantization (static, calibration-based).**
 1. `prepare_pt2e` on the fine-tuned float model.
@@ -171,7 +180,8 @@ Scales are arbitrary real numbers (not powers of two). TFLite stores per-tensor 
 The vendor stock models B0 and P-stock use the same format.
 
 **E1: ESP-PPQ post-training quantization.**
-- `espdl_quantize_onnx(…, target="esp32s3", num_of_bits=8, setting=QuantizationSettingFactory.espdl_setting())`, with `quantize_activation_setting.calib_algorithm = "percentile"`. Espressif's own YOLO11n / YOLO26n deployment examples choose percentile over the default KL; it clips the activation range at a high percentile and ignores outliers.
+- `espdl_quantize_onnx(…, target="esp32s3", num_of_bits=8, setting=QuantizationSettingFactory.espdl_setting())`, with `quantize_activation_setting.calib_algorithm = "mse"`.
+- Changed 2026-11-29 from `percentile` (Espressif's examples) so that E1 and T1 use the same criterion: T1's `HistogramObserver` also picks the activation range that minimises squared quantization error. PTQ on the two toolchains then differs only in the scale constraint (power-of-two per-tensor vs free per-channel).
 - Calibration on A-cal, `calib_steps` covering all 500 images.
 - Weights take their power-of-two scale from max |w|.
 
@@ -186,6 +196,25 @@ The vendor stock models B0 and P-stock use the same format.
 - Data: A-train + neg-train converted to YOLO format, with an empty label file for each negative.
 - The float checkpoint (P-F) is exported to ONNX, then quantized by E1 and E2 above instead of the script's built-in quantization step, so the calibration set and settings are ours and recorded.
 
+## 0.2.1 Rules that keep the rows comparable (decided 2026-11-29)
+
+1. **One recipe file per row** (`infra/aws/rows/`).
+   - A base file holds the data version, preprocessing, augmentation, evaluation settings and seed.
+   - Each row file holds only what differs: model, method, granularity.
+   - Every job records its fully resolved recipe, and a test checks that rows of one model differ only in their method keys.
+2. **Three accuracy numbers for every quantized row:**
+   - **float**, the F checkpoint it started from;
+   - **simulated int8 on the PC**: the TFLite interpreter with reference kernels for T rows, ESP-PPQ's quantized executor for E rows;
+   - **int8 on the board** (`run_bench.py`).
+   - float → simulated is the quantization error. Simulated → board is the runtime and decoding error, which should be about zero.
+3. **The same evaluator for all of them:** the same preprocessing (letterbox 320×240 → RGB565 → model letterbox), score threshold 0.05, NMS IoU 0.5, max 20 detections, and `tools/eval/score.py`. ESP-DL heads are reproduced in Python for the simulated numbers.
+4. **Simulated int8 AP also on the full WIDER val (3,226 images)**, with the A-test filter and with the official Easy/Medium/Hard protocol. A-test's 400 images give CIs of about ±3 points, too wide for per-channel vs per-tensor differences. The board measures A-test.
+5. **The port check is the first step of every float job.** It evaluates the starting weights against their published WIDER numbers and stops the job if they're more than one point off.
+6. **Pico trains like S and Y** as far as Ultralytics allows:
+   - the same input size, mosaic off, the same HSV / flip / zoom settings;
+   - the RGB565 round trip and the blur / noise augmentation added through a dataset transform hook;
+   - checkpoint and early stopping by our own A-val-op AP50 evaluator, not Ultralytics' fitness.
+
 ## 0.3 Datasets and training pipeline (exact)
 
 Everything here is fixed before the first training run. Any later change is logged with its reason, and every row affected is re-run. Seed **2026** everywhere: split sampling, data order, augmentation, weight init, and cuDNN in deterministic mode.
@@ -197,16 +226,16 @@ Everything here is fixed before the first training run. Any later change is logg
 | WIDER FACE | official release (train / val / split files) | train 12,880 images, val 3,226 images (≈ 393 k faces in total, test labels not public) | Research, non-commercial |
 | COCO | 2017 (train2017, val2017, instances annotations) | train 118,287, val 5,000 | Annotations CC BY 4.0; images under their Flickr licences |
 
-Downloaded once to the GPU server; checksums recorded in `data/README.json`.
+Downloaded by the `data-build` Fargate task (`tools/data/build_dataset.py`, `python tools/aws/tasks.py run data-build`) straight into `s3://<bucket>/data/v1/`. Only the ~4,400 COCO candidates are fetched, one by one, not the 18 GB archive. Checksums of every download are in `data/v1/README.json`.
 
-### 0.3.2 Splits (built by `prepare_wider.py` + a COCO negatives script, both seeded)
+### 0.3.2 Splits (built by `tools/data/build_dataset.py`, seeded)
 
 | Split | Built from | Selection | Size | Used for | Never used for |
 |---|---|---|---|---|---|
 | A-train | WIDER train | everything not in A-val / A-cal | 11,092 images | float fine-tuning, QAT, Pico training | evaluation |
 | A-val | WIDER train | 10 %, stratified by the 61 WIDER event classes | 1,288 images | val loss, early stopping | gradient updates |
 | A-val-op | A-val | A-test filter (below) | ≈ 300–400 (counted in notebook 01) + neg-val | checkpoint choice (AP50), operating threshold | gradient updates |
-| A-cal | WIDER train | random, disjoint from A-val | 500 images | PTQ / TQT calibration (both toolchains) | evaluation |
+| A-cal | WIDER train | random among images passing the A-test filter (so calibration resembles the test data), disjoint from A-val | 500 images | PTQ / TQT calibration (both toolchains) | evaluation |
 | A-test | WIDER val | A-test filter, then 400 sampled | 400 images | final accuracy only | any choice at all |
 | neg-train | COCO train2017 | no `person` instance, no YuNet detection ≥ 0.3 | 3,000 sampled | background in training | evaluation |
 | neg-val | COCO val2017 | same filter, checked by hand | 100 | FP/frame at the threshold | gradient updates |
@@ -236,7 +265,7 @@ Counts per split and per face-size bucket (S < 24 px, M 24–64 px, L > 64 px at
 
 1. Decode as RGB.
 2. **Letterbox to 320×240**, the camera's frame: scale to fit, centre, pad black.
-3. **RGB565 round trip:** quantize to 5-6-5 bits and expand back. This is deterministic, so it is applied offline to every split and to every model, Pico included.
+3. **RGB565 round trip:** quantize to 5-6-5 bits and expand back, after step 2 as on the camera. It is applied on the fly: in the S/Y training loader, in calibration, and by `run_bench.py` for the board. The dataset itself keeps the original JPEGs. Pico's Ultralytics loader can't take it after its own letterbox, so P-* train without it and get it at calibration and test time; this is recorded as a limitation.
 4. **Letterbox to the model input:** S/Y at the chosen multiple-of-32 size, Pico at 224×224. This is exactly what the device does.
 5. Normalise per model: SCRFD (x − 127.5) / 128; YOLOv5-face and Pico x / 255. On the device this is folded into the int8 input scale and zero-point.
 
@@ -288,8 +317,9 @@ Counts per split and per face-size bucket (S < 24 px, M 24–64 px, L > 64 px at
 | Augmentation | same as F |
 | Checkpoint | best A-val-op AP50 of the fake-quant model (≈ the deployed int8 model) |
 
-**Pico (P-F)** uses `espdet_run.py` with Ultralytics settings:
-- `imgsz=224, epochs=300` (100 if a pretrained ESPDet-Pico checkpoint is published), `batch=128`, `optimizer=SGD`.
+**Pico (P-F)** uses esp-detection's trainer with Ultralytics settings:
+- `imgsz` = the S/Y input size (rectangular), `epochs=300` (100 if a pretrained ESPDet-Pico checkpoint is published), `batch=128`, `optimizer=SGD`.
+- `mosaic=0`, and the augmentation matched to §0.3.4 (§0.2.1 rule 6).
 - `lr0=0.01, lrf=0.01, momentum=0.937, weight_decay=5e-4, warmup_epochs=3, patience=30`.
 - `seed=2026, deterministic=True`.
 - Its default loss is BCE class + CIoU + DFL with the task-aligned assigner, and EMA is on.

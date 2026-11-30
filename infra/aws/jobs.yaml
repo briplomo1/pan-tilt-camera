@@ -20,7 +20,7 @@ defaults:
   volume_gb: 100
   max_runtime_h: 4
   spot: true                # managed spot; checkpoints sync to S3 and the job resumes from them
-  data: data/v1             # dataset version every job reads (tools/aws/data.py upload)
+  data: data/v3             # dataset version every job reads (written by the data-build task)
 
 jobs:
   # --- Float models (§0.3.5): the starting point of every quantized row ------------------------
