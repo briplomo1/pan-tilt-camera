@@ -28,7 +28,8 @@
   "kind": "ptq-pc",
   "sources": [
    "results/aws/pt-ptq-S-PC-1201-211936/quantize_S-PC.json",
-   "results/20261201-225629_lat_S-PC.summary.json"
+   "results/20261201-225629_lat_S-PC.summary.json",
+   "results/20261202-004704_track_S-PC.json"
   ],
   "ap50": 0.813193594375846,
   "ap50_ci": [
@@ -47,7 +48,8 @@
   "bytes": 776680,
   "detect_ms": 128.08749999999998,
   "detect_p95_ms": 128.8721,
-  "min_free_internal": 175627
+  "min_free_internal": 175627,
+  "loop_fps": 7.97
  },
  "S-PT": {
   "model": "SCRFD-0.5GF",
@@ -82,7 +84,9 @@
   "kind": "qat-pc",
   "sources": [
    "results/aws/pt-qat-S-QC-1201-214056/quantize_S-QC.json",
-   "results/20261201-225823_lat_S-QC.summary.json"
+   "results/20261201-225823_lat_S-QC.summary.json",
+   "results/20261202-003949_track_S-QC.json",
+   "results/rig/summary.json"
   ],
   "ap50": 0.8193842015817911,
   "ap50_ci": [
@@ -101,7 +105,11 @@
   "bytes": 776760,
   "detect_ms": 128.4435,
   "detect_p95_ms": 129.39925,
-  "min_free_internal": 175883
+  "min_free_internal": 175883,
+  "loop_fps": 8.01,
+  "rig_fast_rms": 13.68,
+  "rig_on_target": 0.649,
+  "rig_held": 0.999
  },
  "S-QT": {
   "model": "SCRFD-0.5GF",
@@ -159,7 +167,9 @@
   "kind": "ptq-pc",
   "sources": [
    "results/aws/pt-ptq-Y-PC-1201-223947/quantize_Y-PC.json",
-   "results/20261201-230017_lat_Y-PC.summary.json"
+   "results/20261201-230017_lat_Y-PC.summary.json",
+   "results/20261202-004745_track_Y-PC.json",
+   "results/rig/summary.json"
   ],
   "ap50": 0.8478314653226923,
   "ap50_ci": [
@@ -178,7 +188,11 @@
   "bytes": 669728,
   "detect_ms": 191.25650000000002,
   "detect_p95_ms": 192.1269,
-  "min_free_internal": 176831
+  "min_free_internal": 176831,
+  "loop_fps": 5.34,
+  "rig_fast_rms": 4.4,
+  "rig_on_target": 0.825,
+  "rig_held": 0.684
  },
  "Y-QC": {
   "model": "YOLOv5n-0.5-face",
@@ -236,7 +250,8 @@
   "kind": "ptq-pt",
   "sources": [
    "results/aws/pt-quant-P-PTQ-1201-225057/quantize_P-PTQ.json",
-   "results/20261201-230612_lat_P-PTQ.summary.json"
+   "results/20261201-230612_lat_P-PTQ.summary.json",
+   "results/20261202-004824_track_P-PTQ.json"
   ],
   "ap50": 0.7392196909959415,
   "ap50_ci": [
@@ -255,7 +270,8 @@
   "bytes": 495120,
   "detect_ms": 44.0355,
   "detect_p95_ms": 44.94545,
-  "min_free_internal": 61727
+  "min_free_internal": 61727,
+  "loop_fps": 17.8
  },
  "P-TQT": {
   "model": "ESPDet-Pico (trained by us)",
@@ -263,7 +279,9 @@
   "kind": "qat-pt",
   "sources": [
    "results/aws/pt-quant-P-TQT-1201-225103/quantize_P-TQT.json",
-   "results/20261201-233239_lat_P-TQT.summary.json"
+   "results/20261201-233239_lat_P-TQT.summary.json",
+   "results/20261202-003826_track_P-TQT.json",
+   "results/rig/summary.json"
   ],
   "ap50": 0.7503954406994688,
   "ap50_ci": [
@@ -282,7 +300,11 @@
   "bytes": 495104,
   "detect_ms": 44.0035,
   "detect_p95_ms": 44.669599999999996,
-  "min_free_internal": 63311
+  "min_free_internal": 63311,
+  "loop_fps": 17.67,
+  "rig_fast_rms": 2.36,
+  "rig_on_target": 0.815,
+  "rig_held": 0.69
  },
  "B0": {
   "model": "Espressif stock models (no training)",
@@ -290,7 +312,9 @@
   "kind": "stock",
   "sources": [
    "results/20261201-232138_a_test_B0.score.json",
-   "results/20261201-230205_lat_B0.summary.json"
+   "results/20261201-230205_lat_B0.summary.json",
+   "results/20261202-004900_track_B0.json",
+   "results/rig/summary.json"
   ],
   "ap50": 0.1565973534971644,
   "ap50_ci": [
@@ -308,7 +332,11 @@
   "detect_ms": 32.2795,
   "detect_p95_ms": 39.31785,
   "min_free_internal": 75211,
-  "bytes": 191136
+  "bytes": 191136,
+  "loop_fps": 17.68,
+  "rig_fast_rms": null,
+  "rig_on_target": 0.654,
+  "rig_held": 0.307
  },
  "P-stock": {
   "model": "Espressif stock models (no training)",
@@ -316,7 +344,9 @@
   "kind": "stock",
   "sources": [
    "results/20261201-234213_a_test_P-stock.score.json",
-   "results/20261201-230115_lat_P-stock.summary.json"
+   "results/20261201-230115_lat_P-stock.summary.json",
+   "results/20261202-003709_track_P-stock.json",
+   "results/rig/summary.json"
   ],
   "ap50": 0.8939316031469735,
   "ap50_ci": [
@@ -334,6 +364,10 @@
   "detect_ms": 111.69749999999999,
   "detect_p95_ms": 112.7717,
   "min_free_internal": 76815,
-  "bytes": 480384
+  "bytes": 480384,
+  "loop_fps": 8.96,
+  "rig_fast_rms": 10.33,
+  "rig_on_target": 0.722,
+  "rig_held": 0.999
  }
 }

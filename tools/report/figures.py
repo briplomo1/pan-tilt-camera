@@ -53,7 +53,9 @@ MODELS = [
         ("B0", "Stock two-stage detector (baseline)", "stock"),
         ("P-stock", "Stock ESPDet-Pico, 224×224", "stock")]},
 ]
-TARGET_MS = 1000 / 15          # the 15 frames-per-second goal
+TARGET_MS = 1000 / 15
+# Rig labels (recordings/rig/<label>) for the rows shown in the tracking figure
+RIG_ROWS = {"B0": "B0", "P-stock": "P-stock", "P-TQT": "P-TQT", "S-QC": "S-QC", "Y-PC": "Y-PC-settle"}          # the 15 frames-per-second goal
 
 
 # ----------------------------------------------------------------------------------------------- data
@@ -110,7 +112,22 @@ def collect() -> dict:
                 if kind == "stock":
                     r["bytes"] = s["model"].get("model_bytes")
                 r["sources"].append(rel(lat))
+            trk = newest(f"results/*_track_{key}.json")
+            if trk:
+                r["loop_fps"] = json.loads(Path(trk).read_text()).get("loop_fps")
+                r["sources"].append(rel(trk))
             rows[key] = r
+    rig = ROOT / "results/rig/summary.json"
+    if rig.exists():
+        models = json.loads(rig.read_text())["models"]
+        for key, label in RIG_ROWS.items():
+            m = models.get(label)
+            if m and key in rows:
+                fast = (m["segments"].get("sine-x-fast") or {}).get("rms_error_deg")
+                rows[key]["rig_fast_rms"] = fast["mean"] if fast else None
+                rows[key]["rig_on_target"] = (m["overall"].get("time_on_target") or {}).get("mean")
+                rows[key]["rig_held"] = (m.get("held_fraction") or {}).get("mean")
+                rows[key]["sources"].append(rel(str(rig)))
     return rows
 
 
@@ -196,14 +213,15 @@ def row_layout(rows: dict, keys_filter=None):
 
 
 def row_chart(name, rows, title, desc, axis_label, value, lo, hi, digits, *, interval=None, bars=False,
-              zero=None, refs=(), keys_filter=None, label_value=None, panels=None) -> str:
+              zero=None, refs=(), keys_filter=None, label_value=None, panels=None, missing="pending") -> str:
     """One or more panels side by side, one line per model x method. value(row) -> number or None."""
     panels = panels or [(axis_label, value, lo, hi, interval)]
     width = LABEL_W + 290 * len(panels) + PAD_R
     items, height = row_layout(rows, keys_filter)
     body = [text(0, 20, title, 15, INK, weight="600")]
     pw = (width - LABEL_W - PAD_R) / len(panels)
-    for p, (plabel, pval, plo, phi, pint) in enumerate(panels):
+    for p, (plabel, pval, plo, phi, pint, *plab) in enumerate(panels):
+        plab = plab[0] if plab else label_value
         x0 = LABEL_W + p * pw + (34 if p else 0)
         x1 = x0 + pw - (58 if p < len(panels) - 1 else 24)
         sx = lambda v: x0 + (v - plo) / (phi - plo) * (x1 - x0)  # noqa: E731
@@ -229,7 +247,7 @@ def row_chart(name, rows, title, desc, axis_label, value, lo, hi, digits, *, int
             if p == 0:
                 body.append(text(12, y + 4, method, 12.5, INK if v is not None else MUTED))
             if v is None:
-                body.append(text(x0 + 4, y + 4, "pending", 11.5, MUTED, extra='font-style="italic"'))
+                body.append(text(x0 + 4, y + 4, missing, 11.5, MUTED, extra='font-style="italic"'))
                 continue
             vc = min(max(v, plo), phi)
             tip = f"{model['name']}, {method}: {fmt(v, digits)}"
@@ -238,7 +256,7 @@ def row_chart(name, rows, title, desc, axis_label, value, lo, hi, digits, *, int
                 base = zero if zero is not None else plo
                 g.append(hbar(sx(base), sx(vc), y, 12, colour, fill=r["kind"] != "float"))
                 lx, anchor = (sx(vc) + 6, "start") if v >= base else (sx(vc) - 6, "end")
-                g.append(text(lx, y + 4, label_value(r) if label_value else fmt(v, digits), 11.5, INK, anchor))
+                g.append(text(lx, y + 4, plab(r) if plab else fmt(v, digits), 11.5, INK, anchor))
             else:
                 ci = pint(r) if pint else None
                 if ci:
@@ -363,11 +381,23 @@ def figures(rows: dict) -> dict[str, str]:
     refs = [(TARGET_MS, "15 frames per second")]
     figs["latency"] = row_chart(
         "latency", rows, "Detection time per frame on the ESP32-S3",
-        "Median over the benchmark images, camera and servos idle. Dashed line = the 15 frames-per-second goal.",
+        "Left: median detection time, camera and servos idle; dashed line = the 15 frames-per-second goal. Right: the "
+        "tracker's loop rate on the gimbal with the camera running; the camera caps it at 17.7 fps.",
         "", None, 0, 1, 1, bars=True, refs=refs, keys_filter=lambda k, kind: kind != "float",
-        label_value=lambda r: f"{r['detect_ms']:.1f} ms ({1000 / r['detect_ms']:.1f} fps)",
         panels=[("Median detection time (ms)", ms, 0, max([66.7] + [r.get("detect_ms") or 0 for r in rows.values()]) * 1.3,
-                 None)])
+                 None, lambda r: f"{r['detect_ms']:.1f} ms"),
+                ("Tracking loop on the gimbal (fps)", lambda r: r.get("loop_fps"), 0, 22, None,
+                 lambda r: f"{r['loop_fps']:.1f} fps")], missing="not measured")
+
+    figs["rig"] = row_chart(
+        "rig", rows, "Tracking on the gimbal (demonstrations, 1–3 trials per model)",
+        "Left: pointing error on the fastest sweep (40 deg/s); lower is better. Right: share of the time within 3 deg of "
+        "the face while held; higher is better. YOLOv5n-0.5-face ran with its settle-gate controller.",
+        "", None, 0, 1, 1, bars=True, keys_filter=lambda k, kind: k in RIG_ROWS,
+        panels=[("Fast sweep, RMS pointing error (°)", lambda r: r.get("rig_fast_rms"), 0, 16, None,
+                 lambda r: f"{r['rig_fast_rms']:.1f}°"),
+                ("Time within 3° (%)", lambda r: None if r.get("rig_on_target") is None else 100 * r["rig_on_target"],
+                 0, 100, None, lambda r: f"{100 * r['rig_on_target']:.0f} %")], missing="lost before this sweep")
 
     figs["tradeoff"] = scatter(rows, "Accuracy against speed on the board",
                                "Each marker is one model and quantization method; up and to the left is better.")
