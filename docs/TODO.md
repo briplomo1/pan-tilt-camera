@@ -176,12 +176,15 @@ sets are on the laptop.
 - [x] [sm] S-PC, S-PT (T1); S-QC, S-QT (T2) (2026-12-01): sim int8 A-test 0.813 / 0.814 / 0.819 / 0.811; packages in
   `models/`. The first QAT runs crashed after training (float model left on the GPU); fixed in `quantize.py`
 - [ ] [sm] Y-PC (T1), Y-QC (T2) after Y-F; P-PTQ (E1), P-TQT (E2) after P-F (both Pico jobs smoke-tested on GPU)
-- [ ] [pc] Hand-check neg-val / neg-test (README of data/v3 still lists it as pending)
+- [x] ~~Hand-check neg-val / neg-test~~ dropped (2026-12-02, user): the YuNet filter stands; noted as a limitation
 - [ ] [board] For each row, B0 and P-stock included: `deploy.py models/<row>`, then
   `run_bench.py data/a/val_op --expect-row <row> --threshold 0.05 --tag val_op` (operating point) and
   `run_bench.py data/a/test --expect-row <row> --threshold 0.05 --tag a_test`
 - [ ] [pc] `score.py` with `--cal-run` on the val_op run; `compare.py --baseline B0 --paired B0`
-- [ ] [pc] Paired tests: S-QC vs S-PC, S-PC vs S-PT, S-QC vs S-QT, Y-QC vs Y-PC, P-TQT vs P-PTQ, P-PTQ vs P-stock
+- [x] [pc] Paired tests (2026-12-02, on-board full test set for every row): no method differs significantly within a
+  model; every between-model difference is significant (`results/compare_paired_*.md`)
+- [x] [board] Tracking-mode timing (`tools/bench/track_timing.py`): detection as in bench mode; the camera caps the
+  loop at 17.7 fps; watchdog starvation with slow models fixed (vision loop yields one tick per frame)
 - [ ] [sm]+[board] If time allows: Y-PT, Y-QT; a second seed for S-PC and S-QC
 
 **Done when:** Tables 6–7 (page) and the §9 rows are filled from named result files, with CIs.
@@ -192,8 +195,9 @@ sets are on the laptop.
 
 - [x] [pc] Rig target (2026-12-01): `tools/rig/make_target_video.py` renders `data/rig/target.mp4` + per-frame truth
   `target.csv` (hold, sines at 10 / 20 / 40 deg/s, figure-8, ±15° steps, 2 s occlusion, 30 s wander; 122 s)
-- [ ] [pc] Rig analysis: align a live telemetry log to the video (white sync flash / frame counter) and compute RMS
-  angular error, time on target, lock ratio and reacquire time per segment against `target.csv` (`closed_loop.py`)
+- [x] [pc] Rig analysis (2026-12-02): `tools/rig/analyze_rig.py` (flash sync, rest / sign calibration, per-segment RMS
+  error, time on target, lock ratio, reacquire, step settle, false tracking; trials averaged); synthetic test in
+  `tools/tests/test_rig.py`
 - [ ] [board] Rig calibration (centre on the screen, zero offset, distance measured)
 - [ ] [board] For each row in Table 7 (B0, P-stock, best P, best S, best Y; every row if time allows):
   `deploy.py`, then 3 trials of every trajectory with the controller of record (proportional, Kalman off)
@@ -210,7 +214,8 @@ sets are on the laptop.
 - [ ] [pc] Final report (`ProjectReport.docx`): §0.2 methods and §0.3 pipeline verbatim, results, limitations,
   reproducibility (commands, commits, seeds, deploy records)
 - [ ] [pc] Report PDF linked from the page
-- [ ] [pc] Remove the unrelated `test_program.py` (check with Joshua first); tag the final commit; archive
+- [x] [pc] Removed the unrelated `test_program.py` and PlatformIO's template READMEs (2026-12-02)
+- [ ] [pc] Tag the final commit; archive
   `results/` and the key recordings
 
 **Done when:** the report answers RQ1, RQ2 and RQ4 from named result files.

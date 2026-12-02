@@ -74,6 +74,9 @@ void VisionLoop::run() {
 
         if (mode_ == proto::Mode::Track) {
             if (IDetector *detector = slot_.get()) tracker_.step(*detector);
+            // A model slower than the camera always finds a frame waiting, so the capture never blocks
+            // and core 1's idle task (the task watchdog) would starve: give it one tick per frame
+            vTaskDelay(1);
         }
     }
 }

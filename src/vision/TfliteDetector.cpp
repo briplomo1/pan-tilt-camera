@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "models/Placement.h"
+#include "tensorflow/lite/micro/micro_allocator.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 
@@ -16,6 +17,8 @@ constexpr size_t kMaxFaces = 32;
 constexpr size_t kProbeArenaBytes = 2 * 1024 * 1024;
 // Slack on top of the measured arena (alignment of the final buffer)
 constexpr size_t kArenaMargin = 1024;
+// Resolution of the search for the non-persistent arena's size
+constexpr size_t kSearchStep = 1024;
 // ESP-DL's letterbox background (EspDlDetector's espdet head uses the same)
 constexpr uint8_t kPadValue = 114;
 constexpr int kStrides[] = {8, 16, 32};
@@ -153,14 +156,31 @@ TfliteDetector::TfliteDetector(const RowManifest &row, RowFiles files) : files_(
     arena_ = HeapBuffer();
     size_t budget = internalWorkingBudget();
     info_.internalWorkingBudget = budget;
-    bool internal = need <= budget;
-    HeapBuffer arena = HeapBuffer::allocate(need, internal ? kInternalCaps : kPsramCaps);
-    if (!arena && internal) {
-        internal = false;
-        arena = HeapBuffer::allocate(need, kPsramCaps);
+    bool placed = false;
+    if (need <= budget) {                                   // 1. all internal
+        HeapBuffer arena = HeapBuffer::allocate(need, kInternalCaps);
+        if (arena && build(model, std::move(arena))) {
+            ESP_LOGI(TAG, "Arena %zu B in internal (budget %zu B)", need, budget);
+            placed = true;
+        }
     }
-    if (!build(model, std::move(arena))) return;
-    ESP_LOGI(TAG, "Arena %zu B in %s (internal budget %zu B)", need, internal ? "internal" : "psram", budget);
+    if (!placed) {                                          // 2. activations internal, the rest in PSRAM
+        size_t activations = measureNonPersistent(model, need);
+        ESP_LOGI(TAG, "Arena %zu B, of which non-persistent (activations, scratch) %zu B; internal budget %zu B",
+                 need, activations, budget);
+        if (activations && activations + kArenaMargin <= budget) {
+            HeapBuffer np = HeapBuffer::allocate(activations + kArenaMargin, kInternalCaps);
+            if (np && buildSplit(model, HeapBuffer::allocate(need, kPsramCaps), std::move(np))) {
+                ESP_LOGI(TAG, "Split arena: %zu B activations in internal, persistent in psram",
+                         activations + kArenaMargin);
+                placed = true;
+            }
+        }
+    }
+    if (!placed) {                                          // 3. all PSRAM
+        if (!build(model, HeapBuffer::allocate(need, kPsramCaps))) return;
+        ESP_LOGI(TAG, "Arena %zu B in psram", need);
+    }
 
     TfLiteTensor *input = interpreter_->input(0);
     if (input->type != kTfLiteInt8 || input->dims->size != 4 || input->dims->data[3] != 3 ||
@@ -201,6 +221,8 @@ bool TfliteDetector::build(const uint8_t *model, HeapBuffer arena) {
         ESP_LOGE(TAG, "No memory for the tensor arena");
         return false;
     }
+    interpreter_.reset();
+    persistentArena_ = HeapBuffer();
     arena_ = std::move(arena);
     interpreter_ = std::make_unique<tflite::MicroInterpreter>(tflite::GetModel(model), resolver(), arena_.data(),
                                                               arena_.size(), nullptr, &profiler_);
@@ -210,6 +232,44 @@ bool TfliteDetector::build(const uint8_t *model, HeapBuffer arena) {
         return false;
     }
     return true;
+}
+
+bool TfliteDetector::buildSplit(const uint8_t *model, HeapBuffer persistent, HeapBuffer nonPersistent, bool quiet) {
+    if (!persistent || !nonPersistent) {
+        if (!quiet) ESP_LOGE(TAG, "No memory for the split arena");
+        return false;
+    }
+    interpreter_.reset();
+    persistentArena_ = std::move(persistent);
+    arena_ = std::move(nonPersistent);
+    // The allocator lives in the persistent arena (placement new inside Create); nothing to free
+    tflite::MicroAllocator *allocator = tflite::MicroAllocator::Create(
+        persistentArena_.data(), persistentArena_.size(), arena_.data(), arena_.size());
+    if (!allocator) return false;
+    interpreter_ = std::make_unique<tflite::MicroInterpreter>(tflite::GetModel(model), resolver(), allocator, nullptr,
+                                                              &profiler_);
+    if (interpreter_->AllocateTensors() != kTfLiteOk) {
+        if (!quiet) ESP_LOGE(TAG, "AllocateTensors failed (split arena %zu + %zu B)", persistentArena_.size(), arena_.size());
+        interpreter_.reset();
+        return false;
+    }
+    return true;
+}
+
+size_t TfliteDetector::measureNonPersistent(const uint8_t *model, size_t total) {
+    // Smallest non-persistent arena with which the split build allocates (both arenas in PSRAM, so the
+    // search never touches internal SRAM); 0 if even the whole size fails
+    size_t lo = 0, hi = total;
+    if (!buildSplit(model, HeapBuffer::allocate(total, kPsramCaps), HeapBuffer::allocate(hi, kPsramCaps), true)) hi = 0;
+    while (hi && hi - lo > kSearchStep) {
+        size_t mid = (lo + hi) / 2;
+        if (buildSplit(model, HeapBuffer::allocate(total, kPsramCaps), HeapBuffer::allocate(mid, kPsramCaps), true)) hi = mid;
+        else lo = mid;
+    }
+    interpreter_.reset();
+    arena_ = HeapBuffer();
+    persistentArena_ = HeapBuffer();
+    return hi;
 }
 
 bool TfliteDetector::findOutputs() {

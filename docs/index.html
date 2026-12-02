@@ -310,7 +310,7 @@
       <tr><td>A-cal</td><td>WIDER train images passing the A-test filter, disjoint from A-val</td><td class="num">500</td><td class="num">706</td><td>PTQ / TQT calibration, both toolchains</td></tr>
       <tr><td>A-test</td><td>WIDER val, filtered: 1–3 faces, each ≥ 12&nbsp;px at 320×240, none invalid or heavily occluded, + neg-test</td><td class="num">400 + 100</td><td class="num">575</td><td>Final accuracy only</td></tr>
       <tr><td>neg-train</td><td>COCO train2017, no <code>person</code>, no face found by YuNet</td><td class="num">3,000</td><td class="num">0</td><td>≈ 21&nbsp;% of training images (background)</td></tr>
-      <tr><td>neg-val / neg-test</td><td>COCO val2017, same filter, disjoint (hand check pending)</td><td class="num">100 / 100</td><td class="num">0</td><td>Threshold / false positives per frame</td></tr>
+      <tr><td>neg-val / neg-test</td><td>COCO val2017, same filter (no person annotation, no YuNet face), disjoint; not checked by hand</td><td class="num">100 / 100</td><td class="num">0</td><td>Threshold / false positives per frame</td></tr>
     </tbody>
   </table>
   </div>
@@ -440,7 +440,60 @@
     </tbody>
   </table>
   </div>
-  <p class="note">Face sizes in the 320×240 frame: small &lt; 24&nbsp;px tall (131 faces), medium 24–64&nbsp;px (313), large &gt; 64&nbsp;px (131). The 95&nbsp;% intervals are about ±0.04 wide, so AP50 differences between methods of the same model are within measurement noise. A paired test on the same images comes with the final comparison. AP50:95 is more sensitive to box placement, and it shows the clearest quantization losses: −0.033 for YOLOv5n-0.5-face with quantization-aware training, and −0.049 for ESPDet-Pico with Espressif's power-of-two post-training quantization.</p>
+  <p class="note">Face sizes in the 320×240 frame: small &lt; 24&nbsp;px tall (131 faces), medium 24–64&nbsp;px (313), large &gt; 64&nbsp;px (131). The 95&nbsp;% intervals are about ±0.04 wide. The paired tests below compare models on the same images, which is far more sensitive. Every 8-bit row was also run on the board over the full test set: the board matched the PC simulation within 0.001 AP50 for SCRFD-0.5GF and YOLOv5n-0.5-face, and within 0.005 for ESPDet-Pico. AP50:95 is more sensitive to box placement, and it shows the clearest quantization losses: −0.033 for YOLOv5n-0.5-face with quantization-aware training, and −0.049 for ESPDet-Pico with Espressif's power-of-two post-training quantization.</p>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 6b. Paired bootstrap tests of test-set AP50 on the same 500 images (on-board runs, <code>tools/eval/compare.py --paired</code>). An interval that excludes 0 is a significant difference.</caption>
+    <thead><tr><th>Comparison</th><th class="num">AP50 difference [95% interval]</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>SCRFD-0.5GF: post-training per-tensor − post-training per-channel</td><td class="num">+0.000 [−0.007, +0.007]</td><td>no difference</td></tr>
+      <tr><td>SCRFD-0.5GF: quantization-aware per-channel − post-training per-channel</td><td class="num">+0.006 [−0.004, +0.016]</td><td>no significant difference</td></tr>
+      <tr><td>SCRFD-0.5GF: quantization-aware per-tensor − post-training per-channel</td><td class="num">−0.003 [−0.013, +0.007]</td><td>no significant difference</td></tr>
+      <tr><td>YOLOv5n-0.5-face: quantization-aware − post-training (per-channel)</td><td class="num">−0.005 [−0.018, +0.008]</td><td>no significant difference</td></tr>
+      <tr><td>ESPDet-Pico: trained thresholds − post-training (Espressif)</td><td class="num">+0.014 [−0.007, +0.036]</td><td>no significant difference (one-sided p = 0.09)</td></tr>
+      <tr><td>YOLOv5n-0.5-face − SCRFD-0.5GF (both post-training per-channel)</td><td class="num">+0.035 [+0.009, +0.062]</td><td>YOLOv5n-0.5-face better</td></tr>
+      <tr><td>SCRFD-0.5GF − our ESPDet-Pico (post-training)</td><td class="num">+0.072 [+0.039, +0.104]</td><td>SCRFD-0.5GF better</td></tr>
+      <tr><td>Stock ESPDet-Pico 224×224 − YOLOv5n-0.5-face (post-training per-channel)</td><td class="num">+0.046 [+0.023, +0.071]</td><td>stock ESPDet-Pico better</td></tr>
+      <tr><td>Stock ESPDet-Pico 224×224 − our ESPDet-Pico (trained thresholds)</td><td class="num">+0.139 [+0.107, +0.171]</td><td>stock ESPDet-Pico better</td></tr>
+      <tr><td>Our ESPDet-Pico (post-training) − stock two-stage baseline</td><td class="num">+0.585 [+0.540, +0.626]</td><td>our ESPDet-Pico better</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">No quantization method differs significantly from another within the same model. Every difference between models in this table is significant, except where marked.</p>
+
+  <h3>Why the stock ESPDet-Pico beats ours</h3>
+  <p class="note">Input size explains about a third of the 0.145 AP50 gap: at the stock model's 224×224, our model reaches 0.796, and it levels off near 0.81 even at 320×256. The rest is training. Even large faces, which any of these input sizes resolves, are found 83–89&nbsp;% of the time by our model against 96&nbsp;% by the stock one. Our recipe differs from Espressif's default in four documented ways: a quarter of the epochs with early stopping, no mosaic, no copy-paste, and tiny faces kept as positives. Espressif's training data is not published, so it may also be larger, cleaner or closer to our test images, including possible overlap with WIDER FACE validation. Fine-tuning from Espressif's weights, or retraining with its default recipe, would show how much each part contributes.</p>
+  <div class="tablewrap">
+  <table>
+    <caption>Table 6c. Espressif's default ESPDet-Pico recipe against ours. Espressif doesn't publish how the stock face model was trained; the left column is the default its training tool applies.</caption>
+    <thead><tr><th></th><th>Espressif's default ESPDet-Pico recipe (<code>esp-detection</code> <code>train.py</code>, our pinned commit 28de590 and the 2026 ESP-VISION branch)</th><th>Our ESPDet-Pico</th></tr></thead>
+    <tbody>
+      <tr><td>Architecture</td><td colspan="2">identical: same <code>espdet_pico.yaml</code>; the stock file has the same 101 convolutions and head</td></tr>
+      <tr><td>Training data</td><td>not published: the model card only says "Face"; accuracy is reported on a "custom val set" (mAP50-95 0.504)</td><td>WIDER FACE train (11,088 images, 92&nbsp;% of faces under 24&nbsp;px at 320×240, kept as positives) + 3,000 COCO no-face images</td></tr>
+      <tr><td>Starting weights</td><td>not published</td><td>from scratch</td></tr>
+      <tr><td>Epochs</td><td>1,200</td><td>300 maximum, stopped at 269 (patience 30)</td></tr>
+      <tr><td>Augmentation</td><td>mosaic on (off for the last 30 epochs), copy-paste 0.1</td><td>mosaic, mixup and copy-paste off, to match SCRFD-0.5GF and YOLOv5n-0.5-face</td></tr>
+      <tr><td>Batch, optimizer</td><td>128 (256 on the new branch), Ultralytics "auto"</td><td>128, SGD lr 0.01</td></tr>
+      <tr><td>Input</td><td>224×224 (224×168 of real image from a 4:3 frame)</td><td>160×128 (160×120 of real image): half the pixels, faces 1.4× smaller</td></tr>
+      <tr><td>Quantization</td><td>ESP-PPQ: KL calibration + layer-wise equalization (28de590); percentile calibration + bias correction (new branch)</td><td>ESP-PPQ: MSE calibration, no equalization or bias correction (our rule: no refinements)</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="tablewrap">
+  <table>
+    <caption>Table 6d. Our trained 32-bit ESPDet-Pico evaluated at larger inputs (PC, same test set), against the stock model.</caption>
+    <thead><tr><th>Input</th><th class="num">AP50</th><th class="num">AP50:95</th><th class="num">Recall small / medium / large</th></tr></thead>
+    <tbody>
+      <tr><td>160×128 (trained size)</td><td class="num">0.749</td><td class="num">0.397</td><td class="num">0.37 / 0.71 / 0.86</td></tr>
+      <tr><td>224×160</td><td class="num">0.796</td><td class="num">0.446</td><td class="num">0.57 / 0.78 / 0.89</td></tr>
+      <tr><td>224×224 (the stock model's input)</td><td class="num">0.796</td><td class="num">0.446</td><td class="num">0.51 / 0.78 / 0.85</td></tr>
+      <tr><td>320×256</td><td class="num">0.809</td><td class="num">0.472</td><td class="num">0.63 / 0.79 / 0.83</td></tr>
+      <tr><td><i>Stock ESPDet-Pico, 224×224, 8-bit (board)</i></td><td class="num"><i>0.894</i></td><td class="num"><i>0.562</i></td><td class="num"><i>0.46 / 0.87 / 0.96</i></td></tr>
+    </tbody>
+  </table>
+  </div>
+
 
   <div class="tablewrap">
   <table>
@@ -460,6 +513,27 @@
     </tbody>
   </table>
   </div>
+  <div class="note" style="margin:0 0 14px"><b>Memory optimization (split arena).</b> The firmware now measures the activation arena separately from the persistent arena: tensor metadata, quantization parameters and op data. If the activations alone fit the internal budget, it puts them in internal RAM and the rest in PSRAM.<ul><li><b>At 160×128 there is nothing to gain:</b> SCRFD-0.5GF needs 170&nbsp;KB of activations and YOLOv5n-0.5-face 171&nbsp;KB, against the ≈ 115&nbsp;KB internal budget. The peak is set by the first layers: an 82&nbsp;KB input map and an 82&nbsp;KB output map live at once. So both still run from PSRAM, at the same speed as before (retested on the new firmware).</li><li><b>At 128×96 the activations fit</b> (103&nbsp;KB). SCRFD-0.5GF's time drops from 79 to 64.1&nbsp;ms (−19&nbsp;%, 15.6 fps).</li></ul>So moving activations into fast memory is worth about a fifth of the time here, not the 3× gap to ESP-DL, and it needs a smaller input or a narrower first layer to apply.</div>
+
+  <div class="tablewrap">
+  <table>
+    <caption>Table 7b. Tracking mode on the gimbal: camera streaming, tracker running, against bench mode.</caption>
+    <thead><tr><th>Model and method</th><th class="num">Detection median, tracking (ms)</th><th class="num">Bench (ms)</th><th class="num">Tracker loop (fps)</th><th class="num">Free internal RAM while tracking</th></tr></thead>
+    <tbody>
+      <tr><td>Espressif stock two-stage detector (baseline)</td><td class="num">31.9</td><td class="num">32.3</td><td class="num">17.7 (camera-limited)</td><td class="num">74&nbsp;KB</td></tr>
+      <tr><td>ESPDet-Pico trained by us, post-training / trained thresholds</td><td class="num">43.8 / 43.9</td><td class="num">44.0</td><td class="num">17.8 / 17.7 (camera-limited)</td><td class="num">77&nbsp;KB</td></tr>
+      <tr><td>Espressif stock ESPDet-Pico, 224×224</td><td class="num">110.2</td><td class="num">111.7</td><td class="num">9.0</td><td class="num">77&nbsp;KB</td></tr>
+      <tr><td>SCRFD-0.5GF, post-training / quantization-aware (per-channel)</td><td class="num">124.3 / 124.6</td><td class="num">127.9–129.6</td><td class="num">8.0</td><td class="num">174&nbsp;KB</td></tr>
+      <tr><td>YOLOv5n-0.5-face, post-training (per-channel)</td><td class="num">185.8</td><td class="num">193.6</td><td class="num">5.3</td><td class="num">174&nbsp;KB</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note" style="margin:0 0 14px"><b>With the camera running</b> (normal tracking, 20&nbsp;s per model, <code>tools/bench/track_timing.py</code>):<ul class="note">
+    <li><b>Detection is not slower.</b> The camera's frame buffers in PSRAM don't measurably slow any model's inference; the times are within 1–4&nbsp;% of bench mode.</li>
+    <li><b>The camera caps the tracking loop at about 17.7 frames per second</b> (OV2640, 320×240 RGB565, 20&nbsp;MHz clock). Every model faster than ≈ 56&nbsp;ms waits for the next frame. So in real tracking the stock baseline (32&nbsp;ms) and our ESPDet-Pico (44&nbsp;ms) run at the same rate, and the baseline's speed advantage disappears.</li>
+    <li><b>Memory:</b> the camera's buffers are allocated at boot, before a model loads, so the internal-RAM budget already leaves them out.</li>
+    <li><b>Firmware fix:</b> models slower than the camera never blocked waiting for a frame, so core 1's idle task starved and the task watchdog fired every 5&nbsp;s. The vision loop now yields one tick per frame (&lt; 1&nbsp;% cost).</li>
+  </ul></div>
   <p class="note">Hypothesis 1 holds for every model. The quantization methods of one model run within 0.6&nbsp;ms of each other: ESPDet-Pico 44.0&nbsp;ms for both, SCRFD-0.5GF 128.0–128.6&nbsp;ms, YOLOv5n-0.5-face 191.3–191.6&nbsp;ms.</p>
   <ul class="note">
     <li><b>Runtime memory placement.</b> ESPDet-Pico on Espressif's ESP-DL keeps its working memory in internal RAM. TensorFlow Lite Micro's working memory for SCRFD-0.5GF and YOLOv5n-0.5-face (≈ 220&nbsp;KB) is larger than the ≈ 112&nbsp;KB internal budget, so it sits in slower PSRAM. That is the main reason they run 3–4× slower than ESPDet-Pico at the same 160×128 input.</li>
@@ -544,7 +618,7 @@
       </ul></li>
     <li><b>Espressif's stock ESPDet-Pico at 224×224 is the most accurate model in the study, and faster than SCRFD-0.5GF and YOLOv5n-0.5-face.</b> Measured on the board, it scores test AP50 0.894 and AP50:95 0.562, against 0.848 and 0.463 for our best (YOLOv5n-0.5-face), and it runs at 111.7&nbsp;ms (9.0 fps).
       <ul>
-        <li><b>Why:</b> it sees 2.5× more pixels than our 160×128 models, and Espressif trained it on data we don't know. If that data includes WIDER FACE validation images, its test score would be inflated, because our test set comes from WIDER validation.</li>
+        <li><b>Why:</b> the architecture is the same as ours, so the difference is input size and training. Espressif doesn't publish how it was trained. Its input holds about twice the image pixels of ours (224×168 against 160×120 from the 4:3 frame), but that explains only about a third of the gap (Table 6c). If its training data includes WIDER FACE validation images, its test score is inflated, because our test set comes from WIDER validation.</li>
         <li><b>Effect on the comparison:</b> it leaves SCRFD-0.5GF and YOLOv5n-0.5-face beaten on both accuracy and speed on this chip. Our own ESPDet-Pico is the only trained model that beats it on speed (44&nbsp;ms, 2.5× faster), at a large accuracy cost (0.750).</li>
       </ul></li>
     <li><b>Hypothesis 6 (single-stage models beat the stock two-stage baseline on small faces): supported.</b> As shipped, the baseline found none of the small faces and 7&nbsp;% of the medium ones in the test set (overall AP50 0.157). Its first stage proposes only faces scoring ≥ 0.5, which truncates its curve. Every trained model found 43–61&nbsp;% of small faces.</li>
@@ -567,7 +641,8 @@
 <section id="limitations">
   <h2>Limitations</h2>
   <ul>
-    <li><b>No model meets the 15&nbsp;fps target.</b> Even at 160×128 the TFLite Micro arena is larger than internal RAM and sits in PSRAM. An arena split (activations in internal RAM) or a smaller input would be the next steps.</li>
+    <li><b>SCRFD-0.5GF and YOLOv5n-0.5-face miss the 15&nbsp;fps target at 160×128.</b> Their activations (170&nbsp;KB) don't fit in internal RAM even with the split arena, so they run from PSRAM. Only our ESPDet-Pico and the stock baseline exceed 15&nbsp;fps.</li>
+    <li><b>The no-face images were filtered automatically, not checked by hand</b> (no COCO person annotation and no YuNet face at ≥ 0.7). A missed face in one of them would count as a false detection.</li>
     <li><b>The test sets are not from this camera.</b> Open-loop accuracy is on WIDER FACE and COCO; the OV2640 only enters the closed-loop tests.</li>
     <li><b>The baseline confounds runtime, quantization scheme and architecture.</b> Single-variable conclusions come only from comparisons within one model (for example S-PC vs. S-QC).</li>
     <li><b>TQT is not QAT.</b> E2 and T2 differ in labels and in training scope, not only in scale constraints.</li>
@@ -581,11 +656,11 @@
   <h2>Conclusion: trade-offs between models and methods</h2>
   <p class="tldr"><b>In short:</b> on the ESP32-S3, the choice of model, input size and runtime decides speed. The choice of quantization method decides only accuracy, and by much less than expected: 8-bit conversion was close to free for every model with free scales. The real choice is between three ESP-DL models:
   <ul>
-    <li>Espressif's stock two-stage detector: fastest (31 fps) but misses most faces;</li>
-    <li>our ESPDet-Pico at 160×128: 22.7 fps, test AP50 0.75;</li>
+    <li>Espressif's stock two-stage detector: fastest in isolation (31 fps), but it misses most faces;</li>
+    <li>our ESPDet-Pico at 160×128: 22.7 fps in isolation, test AP50 0.75;</li>
     <li>Espressif's stock ESPDet-Pico at 224×224: 9.0 fps, test AP50 0.89, the most accurate model in the study.</li>
   </ul>
-  SCRFD-0.5GF and YOLOv5n-0.5-face on TensorFlow Lite Micro are beaten by the stock ESPDet-Pico on both accuracy and speed.</p>
+  On the gimbal, the camera caps tracking at 17.7 fps, so the baseline and our ESPDet-Pico track at the same rate, and our ESPDet-Pico is far more accurate. SCRFD-0.5GF and YOLOv5n-0.5-face on TensorFlow Lite Micro are beaten by the stock ESPDet-Pico on both accuracy and speed. No quantization method differed significantly from another within the same model.</p>
 
   <h3>Between models</h3>
   <div class="tablewrap">
@@ -607,8 +682,13 @@
     <li>our ESPDet-Pico at 160×128: 44&nbsp;ms, AP50 0.750;</li>
     <li>the stock ESPDet-Pico at 224×224: 112&nbsp;ms, AP50 0.894.</li>
   </ul>
-  <p>SCRFD-0.5GF and YOLOv5n-0.5-face are more accurate than our ESPDet-Pico, but slower and less accurate than the stock ESPDet-Pico. On this chip, TensorFlow Lite Micro's working memory in PSRAM costs them more speed than their architectures gain in accuracy. Comparing our ESPDet-Pico with the stock one shows how much accuracy the smaller 160×128 input and our from-scratch training cost the same architecture: 0.144 AP50 for a 2.5× speed-up.</p>
-  <p><b>Provisional pick for this tracker:</b> one of the two ESPDet-Pico models, decided on the closed-loop rig (hypothesis 5). Ours with trained quantization thresholds gives 22.7 fps, the only trained model above the 15 fps goal. The stock 224×224 one gives the best accuracy at 9 fps. The baseline is faster still, but it misses too many faces to track reliably.</p>
+  <p>SCRFD-0.5GF and YOLOv5n-0.5-face are more accurate than our ESPDet-Pico, but slower and less accurate than the stock ESPDet-Pico. On this chip, TensorFlow Lite Micro's working memory in PSRAM costs them more speed than their architectures gain in accuracy. Comparing our ESPDet-Pico with the stock one shows how much accuracy the smaller input and our training cost the same architecture: 0.14 AP50 for a 2.5× speed-up. About a third of that is input size; the rest is training (Table 6c).</p>
+  <p>In tracking mode the frontier shrinks to two models. The camera caps every fast model at 17.7 fps, so our ESPDet-Pico matches the baseline's tracking rate at 0.75 instead of 0.157 AP50, which takes the baseline off the frontier.</p>
+  <p><b>Provisional pick for this tracker:</b> one of the two ESPDet-Pico models, decided on the closed-loop rig (hypothesis 5):</p>
+  <ul>
+    <li>ours with trained quantization thresholds: 17.7 fps tracking (camera-limited), the only trained model above the 15 fps goal;</li>
+    <li>the stock 224×224 one: the best accuracy, at 9.0 fps.</li>
+  </ul>
 
   <h3>Between quantization methods</h3>
   <ul>
@@ -633,9 +713,9 @@
 
   <h3>What would change the picture</h3>
   <ul>
-    <li><b>Splitting TensorFlow Lite Micro's working memory</b> so that the most-used buffers sit in internal RAM. This is the largest speed lever for SCRFD-0.5GF and YOLOv5n-0.5-face, which now run memory-bound in PSRAM.</li>
+    <li><b>Splitting TensorFlow Lite Micro's working memory: done, with a limited effect.</b> The activations go to internal RAM whenever they fit. At 160×128 they need 170&nbsp;KB against a ≈ 115&nbsp;KB budget, so nothing changes. At 128×96 they fit, and SCRFD-0.5GF goes from 79 to 64&nbsp;ms (−19&nbsp;%). Re-quantizing SCRFD-0.5GF at 128×96 would give a 15&nbsp;fps version of it.</li>
     <li><b>A smaller input for the accurate models.</b> SCRFD-0.5GF took 79&nbsp;ms at 128×96 in the size probe.</li>
-    <li><b>Fine-tuning the stock ESPDet-Pico</b> at 224×224 or 160×128, starting from Espressif's weights rather than from scratch. This would separate the effect of input size from that of training, and could give a model both faster and more accurate than either ESPDet-Pico here.</li>
+    <li><b>Retraining ESPDet-Pico at 160×128 with Espressif's default recipe</b> (1,200 epochs, mosaic, copy-paste), or fine-tuning from the stock weights. Input size explains only about a third of the gap to the stock model (Table 6d), so better training could give a model both faster and more accurate than either ESPDet-Pico here.</li>
     <li><b>The closed-loop rig</b> will show whether ESPDet-Pico's extra frame rate outweighs YOLOv5n-0.5-face's accuracy on a moving face, which is the question this tracker ultimately cares about.</li>
   </ul>
   <!-- TODO: revise with the stock models' accuracy and the rig results -->

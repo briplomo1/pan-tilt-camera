@@ -46,8 +46,13 @@ public:
  *   yolov5  per stride: N x H x W x 18, 3 anchors x (x, y, w, h, objectness, face) after the sigmoid;
  *           anchors from the manifest
  *
- * Working memory follows the placement rule: the arena is sized by a probe build, then goes to
- * internal SRAM if it fits the budget, else to PSRAM.
+ * Working memory follows the placement rule, in this order of preference (sizes from probe builds):
+ *   1. the whole arena in internal SRAM, if it fits the internal budget;
+ *   2. split: the non-persistent arena (activations and scratch, read and written by every layer) in
+ *      internal SRAM and the persistent arena (tensor structs, quantization parameters, op data) in
+ *      PSRAM, if the activations alone fit;
+ *   3. the whole arena in PSRAM.
+ * In PSRAM the kernels are memory-bound (the S3's data cache is 64 KB), so 2 is worth a lot.
  */
 class TfliteDetector final : public IDetector {
 
@@ -82,7 +87,8 @@ private:
     };
 
     RowFiles files_;               // first: the interpreter reads these bytes
-    HeapBuffer arena_;
+    HeapBuffer arena_;             // the single arena, or the non-persistent one when split
+    HeapBuffer persistentArena_;   // split placement only
     OpProfiler profiler_;          // before the interpreter, which holds a pointer to it
     std::unique_ptr<tflite::MicroInterpreter> interpreter_;
     Head head_ = Head::Scrfd;
@@ -99,6 +105,8 @@ private:
     bool ok_ = false;
 
     bool build(const uint8_t *model, HeapBuffer arena);
+    bool buildSplit(const uint8_t *model, HeapBuffer persistent, HeapBuffer nonPersistent, bool quiet = false);
+    size_t measureNonPersistent(const uint8_t *model, size_t total);
     void profileOnce();
     bool findOutputs();
     void updateGeometry(uint16_t frameWidth, uint16_t frameHeight);
