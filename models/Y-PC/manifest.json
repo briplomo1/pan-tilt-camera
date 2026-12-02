@@ -1,0 +1,80 @@
+{
+  "row": "Y-PC",
+  "backend": "tflite-micro",
+  "head": "yolov5",
+  "files": [
+    "y_pc.tflite"
+  ],
+  "input": [
+    160,
+    128
+  ],
+  "score_threshold": 0.2296,
+  "nms_iou": 0.5,
+  "max_detections": 20,
+  "quantization": "T1 PTQ w8a8 per-channel",
+  "arena_bytes": 0,
+  "head_params": {
+    "anchors": [
+      [
+        [
+          6.736323356628418,
+          8.026137351989746
+        ],
+        [
+          8.052480697631836,
+          10.27486515045166
+        ],
+        [
+          9.873784065246582,
+          12.859688758850098
+        ]
+      ],
+      [
+        [
+          12.454109191894531,
+          16.33679962158203
+        ],
+        [
+          16.102842330932617,
+          21.41319465637207
+        ],
+        [
+          21.662109375,
+          28.67278480529785
+        ]
+      ],
+      [
+        [
+          30.36061668395996,
+          40.169532775878906
+        ],
+        [
+          42.75668716430664,
+          56.566646575927734
+        ],
+        [
+          64.68556213378906,
+          81.6495590209961
+        ]
+      ]
+    ]
+  },
+  "source": {
+    "float_checkpoint": "Y-F (Y-F)",
+    "method": "T1 PTQ w8a8 per-channel",
+    "recipe": "infra/aws/rows/Y-PC.yaml",
+    "job": {
+      "job": "ptq-Y-PC",
+      "run": "pt-ptq-Y-PC-1201-223947",
+      "code": {
+        "code_hash": "14cfc764b8f5",
+        "commit": "dbd52fd",
+        "dirty": true,
+        "files": 98
+      },
+      "image": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-tflm@sha256:28fd5fa0ff8a6d8579d36e8eeda241124d00e18b370d7574184ca70885a139a1",
+      "data_version": "data/v3"
+    }
+  }
+}

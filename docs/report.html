@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantized Face Detection Report</title>
+<meta name="description" content="Final report: comparing quantization methods across three face detectors on an ESP32-S3 pan-tilt face tracker.">
+<style>
+  :root{--ink:#1b1f24;--muted:#5b6470;--line:#d9dde2;--soft:#f5f6f8;--accent:#0c5f8a}
+  *{box-sizing:border-box}
+  body{margin:0;background:#fff;color:var(--ink);font:16px/1.6 Georgia,"Times New Roman",serif}
+  .wrap{max-width:860px;margin:0 auto;padding:40px 22px 60px}
+  h1{font:600 30px/1.2 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:0 0 10px;text-align:center}
+  .byline{text-align:center;color:var(--muted);margin:0 0 4px;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  h2{font:600 21px/1.3 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:34px 0 10px;padding-top:6px;border-top:1px solid var(--line)}
+  h3{font:600 17px/1.3 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:22px 0 6px}
+  p{margin:0 0 12px;text-align:justify}
+  .abstract{background:var(--soft);border-left:4px solid var(--accent);padding:14px 18px;margin:22px 0}
+  .abstract p{margin:0}
+  a{color:var(--accent)}
+  .tablewrap{overflow-x:auto;margin:12px 0}
+  table{border-collapse:collapse;width:100%;font:13.5px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  caption{caption-side:top;text-align:left;color:var(--muted);padding-bottom:6px;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  thead th{background:var(--soft)}
+  td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+  figure{margin:16px 0;overflow-x:auto}
+  figure img{width:100%;min-width:640px;display:block}
+  figcaption{font:13px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--muted);margin-top:6px}
+  ol.refs{font-size:14px;padding-left:28px} ol.refs li{margin-bottom:6px}
+  code{font-size:.9em}
+  .pending{color:var(--muted);font-style:italic}
+  .back{font:14px -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  @media print{.wrap{padding:0;max-width:none}.back{display:none}h2{break-after:avoid}figure,table{break-inside:avoid}figure img{min-width:0}}
+  @page{margin:18mm 16mm}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p class="back"><a href="index.html">← Project page</a> · <a href="report.pdf">PDF version</a></p>
+<h1>Quantized Face Detection on a Hardware-Constrained Edge Device: Comparing Quantization Methods Across Three Detectors on an ESP32-S3 Face Tracker</h1>
+<p class="byline">Joshua Cherry · Bryan Palomo</p>
+<p class="byline">University of Texas at San Antonio · Computer Vision · Fall 2026</p>
+
+<div class="abstract"><p><b>Abstract.</b> We study which combination of face detector and 8-bit quantization method makes the best real-time face tracker on a Seeed XIAO ESP32-S3 Sense, a microcontroller with two 240&nbsp;MHz cores, 512&nbsp;KB of internal RAM and 8&nbsp;MB of external PSRAM. We train three detectors at the same 160×128 input: SCRFD-0.5GF, YOLOv5n-0.5-face and Espressif's ESPDet-Pico. Each is quantized with up to four methods:
+<ul>
+  <li>post-training quantization with per-channel or per-tensor weight scales;</li>
+  <li>quantization-aware training, both through PyTorch 2 Export and TensorFlow Lite Micro;</li>
+  <li>Espressif's power-of-two post-training quantization and trained quantization thresholds, through ESP-PPQ and ESP-DL.</li>
+</ul>
+Every model runs on the board. We compare them with Espressif's stock face detector on test-set accuracy (AP50 with 95&nbsp;% confidence intervals, AP50:95, recall by face size), detection time, file size and memory. Our findings:
+<ul>
+  <li><b>Free scales:</b> 8-bit quantization is close to free in accuracy. SCRFD-0.5GF and YOLOv5n-0.5-face stay within ±0.006 AP50 of float, and the files shrink by 62–73&nbsp;%.</li>
+  <li><b>Quantization-aware training</b> gave no measurable gain over post-training quantization at about six times the compute, and it reduced YOLOv5n-0.5-face's box precision.</li>
+  <li><b>Power-of-two scales</b> cost ESPDet-Pico 0.049 AP50:95; trained quantization thresholds recovered about half of that.</li>
+  <li><b>Speed:</b> the method never changed speed. Speed was set by the model and by whether the runtime's working memory fit in internal RAM.</li>
+  <li><b>The trade-off:</b> our 160×128 ESPDet-Pico runs at 22.7 frames per second with AP50 0.75. Espressif's stock 224×224 ESPDet-Pico runs at 9.0 frames per second with AP50 0.89, the most accurate model in the study. SCRFD-0.5GF and YOLOv5n-0.5-face on TensorFlow Lite Micro are more accurate than our ESPDet-Pico but are beaten by the stock one on both accuracy and speed.</li>
+</ul></p></div>
+
+<h2>1. Introduction</h2>
+<p>Our pan-tilt tracker points a camera at a face using a detector that runs on the microcontroller itself. At the midterm it ran Espressif's stock two-stage face detector. The question for the final project, as we fixed it on 1 December 2026, is <i>which model and quantization method combination is best for this tracker</i>. It is a case study of quantization methods across models on one constrained device. The two runtimes (ESP-DL and TensorFlow Lite Micro) are treated as properties of each toolchain, not as variables under test.</p>
+<p>Quantization stores weights and activations as 8-bit integers with a scale, so that <i>real value ≈ scale × (integer − zero-point)</i> [1, 2]. On the ESP32-S3 it is required rather than optional: the vector unit runs 8-bit multiply-accumulates in parallel, floating-point math is scalar, and the float models (1.4–2.4&nbsp;MB) are larger than the internal RAM. The open questions are how much accuracy each quantization method costs on these small detectors, whether training-based methods earn their extra cost, and how the result trades against frame rate.</p>
+<p>We set six hypotheses before running:</p>
+<ol>
+  <li>The quantization method changes accuracy, not speed.</li>
+  <li>Quantization-aware training recovers most of what post-training quantization loses, and most of all for SCRFD-0.5GF, whose many depthwise convolutions are usually hurt most.</li>
+  <li>Per-channel weight scales are more accurate than per-tensor, with the largest gap after post-training quantization.</li>
+  <li>Free per-channel scales beat Espressif's power-of-two per-tensor scales, and training narrows the gap. This one is descriptive only, because models and runtimes also differ.</li>
+  <li>Once detection is reliable enough, tracking quality follows frame rate more than per-frame accuracy.</li>
+  <li>A single-stage model beats the stock two-stage baseline on small, distant faces.</li>
+</ol>
+
+<h2>2. Background and related work</h2>
+<p><b>Integer quantization.</b> Jacob et al. [1] introduced integer-arithmetic-only inference with per-tensor asymmetric activations, symmetric weights and int32 biases, which TensorFlow Lite and its microcontroller port follow [8]. Krishnamoorthi [2] and Nagel et al. [3] describe the standard practice:
+<ul>
+  <li>per-channel weight scales for convolutions;</li>
+  <li>calibration of activation ranges on a few hundred images;</li>
+  <li>batch-norm folding;</li>
+  <li>quantization-aware training, which simulates the rounding during training and passes gradients through it with the straight-through estimator [4].</li>
+</ul></p>
+<p><b>Trained quantization thresholds.</b> Jain et al. [5] learn the clipping thresholds in the log domain, so that scales can be kept to powers of two, where rescaling becomes a bit shift. Espressif's ESP-PPQ, a fork of OpenPPL PPQ [17], applies this block by block without labels. Espressif documents it as the training-based method for its ESP-DL runtime [16].</p>
+<p><b>Small face detectors.</b>
+<ul>
+  <li><b>SCRFD</b> [6] redistributes computation across a MobileNet-style backbone [12], a feature pyramid and the detection heads. It is trained with adaptive training sample selection [9], quality focal loss [10] and distance-IoU loss [11].</li>
+  <li><b>YOLOv5-face</b> [7] adapts YOLOv5 to faces with a ShuffleNetV2-style backbone [13].</li>
+  <li><b>ESPDet-Pico</b> is Espressif's detector for its chips, built on Ultralytics YOLO11 [14] and trained with Espressif's <code>esp-detection</code> code [16].</li>
+</ul>
+All three report results on WIDER FACE [15].</p>
+<p><b>Runtimes.</b> TensorFlow Lite Micro [8] runs on the ESP32-S3 with Espressif's ESP-NN optimized kernels. ESP-DL is Espressif's own inference library [16].</p>
+
+<h2>3. System</h2>
+<p><b>Hardware.</b>
+<ul>
+  <li>Seeed XIAO ESP32-S3 Sense: two Xtensa LX7 cores at 240&nbsp;MHz with 128-bit SIMD; 512&nbsp;KB internal SRAM, of which about 185&nbsp;KB is free at run time; 8&nbsp;MB octal PSRAM; OV2640 camera delivering 320×240 RGB565 frames.</li>
+  <li>Two servos drive the pan and tilt axes. Vision runs on core 1 and servo motion on core 0.</li>
+  <li>The tracking controller is a fixed proportional controller (gain 0.6). A Kalman filter was tried and made tracking worse, because the servo lag made its motion estimate lead the true angle.</li>
+</ul></p>
+<p><b>One firmware for every model.</b> No model is compiled into the firmware. Each model is a package (model files plus a manifest) written to a 4&nbsp;MB flash partition by one command. The command erases the partition, writes the package, resets the board and verifies what loaded. The firmware contains both runtimes:
+<ul>
+  <li>ESP-DL 3.3 for Espressif's models;</li>
+  <li>TensorFlow Lite Micro 1.4.3 with ESP-NN 1.6 for the PyTorch-exported models.</li>
+</ul>
+Each model's working memory is placed in internal RAM if it fits the ≈ 112–123&nbsp;KB budget left after the firmware, and in PSRAM otherwise. Pre-processing (letterbox and RGB565 expansion) and post-processing (decoding, non-maximum suppression with ESP-DL's integer rules) are the same code for every row. For TensorFlow Lite Micro they are re-implemented to match ESP-DL's exactly.</p>
+
+<h2>4. Models</h2>
+<div class="tablewrap"><table>
+<caption>Table 1. Models. Parameter counts from our trained checkpoints (ESPDet-Pico after batch-norm folding); float32 size is 4 bytes per parameter.</caption>
+<thead><tr><th>Model</th><th>Origin and changes</th><th>Parameters</th><th>Float32</th><th>Input</th><th>Toolchain → runtime</th></tr></thead>
+<tbody>
+<tr><td>SCRFD-0.5GF</td><td>InsightFace <code>scrfd_500m_bnkps</code> [6]. Depthwise-separable backbone, feature pyramid, heads at strides 8/16/32 with 2 anchors per cell. Landmark branch removed; fine-tuned by us.</td><td class="n">596,790</td><td class="n">2.39&nbsp;MB</td><td>160×128</td><td>PyTorch → PT2E → litert-torch → TensorFlow Lite Micro + ESP-NN</td></tr>
+<tr><td>YOLOv5n-0.5-face</td><td>YOLOv5-face <code>yolov5n-0.5</code> [7]. ShuffleNetV2-style backbone, C3 neck, anchor-based head with 3 anchors per cell. Landmarks removed, SiLU replaced by ReLU, anchors re-fitted by k-means; fine-tuned by us.</td><td class="n">441,606</td><td class="n">1.77&nbsp;MB</td><td>160×128</td><td>same as SCRFD-0.5GF</td></tr>
+<tr><td>ESPDet-Pico</td><td>Espressif's YOLO11-based detector [14, 16], anchor-free head with distribution focal loss outputs. Trained by us from scratch.</td><td class="n">353,859</td><td class="n">1.42&nbsp;MB</td><td>160×128</td><td><code>esp-detection</code> → ESP-PPQ → ESP-DL</td></tr>
+<tr><td>Stock two-stage detector (baseline)</td><td>Espressif <code>human_face_detect</code> 0.5.1. A first network (MSR) proposes boxes on a 160×120 image; a second network (MNP) checks 48×48 crops. Unchanged.</td><td>—</td><td>8-bit only, 191&nbsp;KB</td><td>160×120 + crops</td><td>vendor → ESP-DL</td></tr>
+<tr><td>Stock ESPDet-Pico</td><td>Espressif's published ESPDet-Pico face model. Unchanged.</td><td>—</td><td>8-bit only, 480&nbsp;KB</td><td>224×224</td><td>vendor → ESP-DL</td></tr>
+</tbody></table></div>
+<p><b>Ports.</b> Before training, each float port had to reproduce its published WIDER FACE validation Easy / Medium / Hard AP within one point, under the model's own test protocol.
+<ul>
+  <li>SCRFD-0.5GF: 90.97 / 88.45 / 69.50, against 90.97 / 88.44 / 69.49 published.</li>
+  <li>YOLOv5n-0.5-face: 90.92 / 88.37 / 74.77, against 90.76 / 88.12 / 73.82 published.</li>
+</ul></p>
+<p><b>Input size.</b> One input size is used for all three trained models. It was chosen by quantizing pretrained SCRFD-0.5GF at four sizes and timing each on the board: 128×96 79&nbsp;ms, 160×128 128&nbsp;ms, 224×160 217&nbsp;ms, 320×256 492&nbsp;ms. No size reached the 15 frames-per-second goal (66.7&nbsp;ms). 160×128 was chosen as the trade-off: pretrained AP50 0.78, against 0.81 at 224×160, at 1.7× the speed.</p>
+
+<h2>5. Quantization methods</h2>
+<p>All quantized models are 8-bit integer weights and activations (w8a8), integer-only on the device.
+<ul>
+  <li>Batch-norm is folded into the convolutions. For SCRFD-0.5GF and YOLOv5n-0.5-face the input normalisation is folded into the first convolution too, so the 8-bit input is the raw pixel.</li>
+  <li>Calibration uses the same 500 training images (A-cal) for both toolchains, in the camera's format.</li>
+  <li>No other refinements are used: no bias correction, equalization, AdaRound or mixed precision.</li>
+  <li>Every quantized row of a model starts from the same float checkpoint, so the change from float measures quantization alone.</li>
+</ul></p>
+<div class="tablewrap"><table>
+<caption>Table 2. The quantization methods and the algorithms inside them (checked against the installed library code).</caption>
+<thead><tr><th>Method</th><th>Weights</th><th>Activations</th><th>Algorithm</th></tr></thead>
+<tbody>
+<tr><td><b>Post-training quantization</b> (PyTorch 2 Export [21], litert-torch <code>PT2EQuantizer</code>, symmetric configuration)</td><td>int8 symmetric [−127, 127], per-channel or per-tensor</td><td>int8 asymmetric [−128, 127], per-tensor</td><td><ul>
+  <li><b>Weights:</b> min/max (<code>PerChannelMinMaxObserver</code> / <code>MinMaxObserver</code>), scale = max|w|/127.</li>
+  <li><b>Activations:</b> <code>HistogramObserver</code>, a 2048-bin histogram per activation over the calibration set. The clipping range is narrowed to minimise the estimated squared quantization error.</li>
+  <li><b>Fixed rules:</b> sigmoid outputs use scale 1/256 with zero-point −128; biases are int32.</li>
+</ul></td></tr>
+<tr><td><b>Quantization-aware training</b> (same toolchain)</td><td>as above</td><td>as above</td><td><ul>
+  <li><b>Fake quantization:</b> <code>FusedMovingAvgObsFakeQuantize</code>, with ranges from moving-average min/max (averaging constant 0.01), not learned.</li>
+  <li><b>Gradients:</b> the clipped straight-through estimator [4].</li>
+  <li><b>Batch-norm folding</b> is simulated during training.</li>
+  <li><b>Training:</b> 10 epochs with labels and the model's own detection loss. SGD (momentum 0.937, Nesterov), learning rate 1e-4 with cosine decay to 1e-6, batch 64. Batch-norm statistics freeze after epoch 4 and ranges after epoch 6.</li>
+  <li><b>Export:</b> the epoch with the best fake-quantized validation AP50.</li>
+</ul></td></tr>
+<tr><td><b>Post-training quantization, Espressif</b> (ESP-PPQ <code>espdl_setting</code>, ESP32-S3)</td><td>int8 symmetric per-tensor, power-of-two scale</td><td>int8 symmetric per-tensor, power-of-two scale</td><td><ul>
+  <li><b>Weights:</b> min/max, scale rounded to a power of two.</li>
+  <li><b>Activations:</b> <code>calib_algorithm = "mse"</code>, a 2048-bin histogram per activation; the power-of-two clipping threshold with the lowest quantization error is chosen.</li>
+  <li><b>Rounding:</b> round half up. No equalization.</li>
+</ul></td></tr>
+<tr><td><b>Trained quantization thresholds, Espressif</b></td><td>as above</td><td>as above</td><td>Starting from the Espressif post-training result, <code>TrainedQuantizationThresholdPass</code> [5] optimises log2 of each scale, plus the weights, two operations at a time. It minimises the mean squared error between float and quantized outputs on the calibration images. No labels. 500 steps, learning rate 1e-5, <code>int_lambda</code> 0.25.</td></tr>
+</tbody></table></div>
+<p><b>Implementation note.</b> With torch 2.10's export, litert-torch's quantizer stopped annotating additions, concatenations, max-pools and resizes, because it finds them through metadata the new exporter no longer records. Those operations would have stayed in float. We re-apply litert-torch's own rules to them by operation type, and check that every exported file has 8-bit inputs and outputs and no float kernels.</p>
+
+<h2>6. Data and training</h2>
+<p>WIDER FACE [15] supplies faces; COCO 2017 [18] images with no person annotation, also filtered by the YuNet detector [19], supply background. All splits use seed 2026 (dataset version v3).</p>
+<div class="tablewrap"><table>
+<caption>Table 3. Splits.</caption>
+<thead><tr><th>Split</th><th>Selection</th><th>Images</th><th>Faces</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td>A-train</td><td>WIDER train minus A-val and A-cal</td><td class="n">11,088</td><td class="n">141,091</td><td>float fine-tuning, quantization-aware training, ESPDet-Pico training</td></tr>
+<tr><td>A-val</td><td>10&nbsp;% of WIDER train, stratified by event</td><td class="n">1,289</td><td class="n">15,197</td><td>validation loss</td></tr>
+<tr><td>A-val-op</td><td>A-val images passing the test filter + 100 COCO negatives</td><td class="n">614 + 100</td><td class="n">864</td><td>checkpoint choice, early stopping, operating threshold</td></tr>
+<tr><td>A-cal</td><td>WIDER train images passing the test filter, disjoint from A-val</td><td class="n">500</td><td class="n">706</td><td>calibration (both toolchains)</td></tr>
+<tr><td>A-test</td><td>WIDER val: 1–3 faces, each ≥ 12&nbsp;px tall at 320×240, none invalid or heavily occluded + 100 COCO negatives</td><td class="n">400 + 100</td><td class="n">575</td><td>final accuracy only</td></tr>
+<tr><td>neg-train</td><td>COCO train2017, no person, no YuNet face</td><td class="n">3,000</td><td class="n">0</td><td>background in training</td></tr>
+</tbody></table></div>
+<p><b>Pipeline.</b> The same steps run at training, calibration and test time, so every model sees what the camera delivers:
+<ol>
+  <li>Letterbox to 320×240 with a grey (114) border.</li>
+  <li>Round-trip through RGB565, expanded back by bit truncation as the device does.</li>
+  <li>Letterbox to the model input with ESP-DL's nearest-neighbour algorithm.</li>
+</ol>
+SCRFD-0.5GF and YOLOv5n-0.5-face augment with:
+<ul>
+  <li>random zoom crops (30–100&nbsp;% of the shorter side);</li>
+  <li>horizontal flip and HSV jitter;</li>
+  <li>Gaussian blur, motion blur and sensor noise.</li>
+</ul>
+Boxes under 6&nbsp;px at the input are ignored in the loss. ESPDet-Pico uses Espressif's Ultralytics pipeline with matched settings (mosaic, mixup and copy-paste off) and our validation AP50 as its checkpoint criterion.</p>
+<p><b>Training.</b>
+<ul>
+  <li><b>SCRFD-0.5GF and YOLOv5n-0.5-face:</b> fine-tuned with SGD (momentum 0.937, Nesterov), weight decay 5e-4, batch 64, 3 warm-up epochs and cosine decay. EMA weights (0.9999) are evaluated and saved. Mixed precision was turned off, because half precision rounded confident scores to exactly 1, where the clamped loss has no gradient.</li>
+  <li><b>Learning rate:</b> chosen by a 10-epoch probe over {0.005, 0.01, 0.02} on A-val-op. SCRFD-0.5GF used 0.01; YOLOv5n-0.5-face used 0.005.</li>
+  <li><b>Stopping:</b> after 15 epochs without validation improvement. SCRFD-0.5GF stopped at epoch 47 of 50 and YOLOv5n-0.5-face ran its full 100 epochs.</li>
+  <li><b>ESPDet-Pico:</b> trained from scratch for up to 300 epochs with patience 30. It stopped at epoch 269, with its best at epoch 239.</li>
+  <li><b>Compute:</b> all training ran as AWS SageMaker jobs on NVIDIA T4 and A10G GPUs.</li>
+</ul></p>
+
+<h2>7. Evaluation</h2>
+<p><b>Accuracy.</b> AP50 is average precision with a detection counted correct at ≥ 50&nbsp;% intersection over union with a labelled face; it is the main score. We report it with a 95&nbsp;% bootstrap confidence interval over test images [20]. AP50:95 (mAP50-95) averages AP over overlap thresholds 0.50 to 0.95 in steps of 0.05, as in COCO [18], which rewards tight boxes. At an operating threshold chosen on A-val-op for at most 0.05 false detections per frame, we report:
+<ul>
+  <li>recall;</li>
+  <li>false detections per no-face image;</li>
+  <li>recall by face size (small &lt; 24&nbsp;px, medium 24–64&nbsp;px, large &gt; 64&nbsp;px tall at 320×240).</li>
+</ul>
+Official WIDER Easy / Medium / Hard AP on the full validation set at 160×128 is given for reference.</p>
+<p><b>Device fidelity.</b> For the trained models, accuracy is computed on the PC by running the exported 8-bit model through the device's own pre-processing, the reference integer kernels and ESP-DL's decoding.
+<ul>
+  <li><b>SCRFD-0.5GF:</b> on 70 test images, the board and the PC gave identical detections (776 boxes, same scores, boxes within 0.05&nbsp;px).</li>
+  <li><b>ESPDet-Pico:</b> ESP-DL's PC simulation is close but not bit-exact. On the full test set the board scored AP50 0.741 / AP50:95 0.349 for post-training quantization (simulated 0.739 / 0.348), and 0.755 / 0.372 for trained thresholds (simulated 0.750 / 0.371).</li>
+  <li><b>Stock models:</b> these have no PC simulation, so they are measured on the board.</li>
+</ul></p>
+<p><b>Speed, size and memory.</b> Detection time is measured on the board in bench mode: test images are streamed over USB with the camera and servos idle, after 10 warm-up frames. We report the median and 95th percentile, split into pre-processing, inference and post-processing. Memory is the internal RAM and PSRAM taken at load and the minimum free internal RAM while running.</p>
+
+<h2>8. Results</h2>
+<figure><img src="assets/tradeoff.svg" alt="Scatter of test-set AP50 against detection time for every 8-bit model"><figcaption>Figure 1. Accuracy against speed on the board. Colour is the model, marker shape the method. The dashed line is 15 frames per second.</figcaption></figure>
+<div class="tablewrap"><table>
+<caption>Table 4. Accuracy on A-test (500 images, 575 faces). Trained 8-bit models: PC simulation of the device; stock models: measured on the board. Changes are against the same model in 32-bit float.</caption>
+<thead><tr><th>Model and method</th><th>AP50 [95&nbsp;% interval]</th><th>AP50 change</th><th>AP50:95 (change)</th><th>Recall at threshold</th><th>False detections per no-face image</th><th>Recall small / medium / large</th></tr></thead>
+<tbody>
+<tr><td>Stock two-stage detector (baseline), as shipped</td><td class="n">0.157 [0.128, 0.188]</td><td>—</td><td class="n">0.105</td><td class="n">0.158</td><td class="n">0.01</td><td class="n">0.00 / 0.07 / 0.53</td></tr>
+<tr><td>Stock ESPDet-Pico, 224×224</td><td class="n"><b>0.894</b> [0.866, 0.920]</td><td>—</td><td class="n"><b>0.562</b></td><td class="n">0.798</td><td class="n">0.00</td><td class="n">0.46 / 0.87 / 0.96</td></tr>
+<tr><td><i>ESPDet-Pico, 32-bit float</i></td><td class="n">0.749 [0.712, 0.786]</td><td>—</td><td class="n">0.397</td><td class="n">0.718</td><td class="n">0.13</td><td class="n">0.49 / 0.75 / 0.88</td></tr>
+<tr><td>ESPDet-Pico, post-training quantization (power-of-two)</td><td class="n">0.739 [0.698, 0.779]</td><td class="n">−0.010</td><td class="n">0.348 (−0.049)</td><td class="n">0.708</td><td class="n">0.11</td><td class="n">0.48 / 0.74 / 0.86</td></tr>
+<tr><td>ESPDet-Pico, trained quantization thresholds (power-of-two)</td><td class="n">0.750 [0.711, 0.791]</td><td class="n">+0.001</td><td class="n">0.371 (−0.026)</td><td class="n">0.711</td><td class="n">0.07</td><td class="n">0.43 / 0.75 / 0.89</td></tr>
+<tr><td><i>SCRFD-0.5GF, 32-bit float</i></td><td class="n">0.812 [0.772, 0.848]</td><td>—</td><td class="n">0.471</td><td class="n">0.736</td><td class="n">0.09</td><td class="n">0.34 / 0.82 / 0.94</td></tr>
+<tr><td>SCRFD-0.5GF, post-training, per-channel</td><td class="n">0.813 [0.775, 0.849]</td><td class="n">+0.001</td><td class="n">0.465 (−0.006)</td><td class="n">0.776</td><td class="n">0.12</td><td class="n">0.43 / 0.85 / 0.94</td></tr>
+<tr><td>SCRFD-0.5GF, post-training, per-tensor</td><td class="n">0.814 [0.776, 0.850]</td><td class="n">+0.002</td><td class="n">0.466 (−0.005)</td><td class="n">0.779</td><td class="n">0.13</td><td class="n">0.44 / 0.86 / 0.94</td></tr>
+<tr><td>SCRFD-0.5GF, quantization-aware training, per-channel</td><td class="n">0.819 [0.779, 0.856]</td><td class="n">+0.007</td><td class="n">0.475 (+0.004)</td><td class="n">0.772</td><td class="n">0.09</td><td class="n">0.43 / 0.84 / 0.96</td></tr>
+<tr><td>SCRFD-0.5GF, quantization-aware training, per-tensor</td><td class="n">0.811 [0.772, 0.848]</td><td class="n">−0.001</td><td class="n">0.470 (−0.001)</td><td class="n">0.770</td><td class="n">0.10</td><td class="n">0.43 / 0.83 / 0.96</td></tr>
+<tr><td><i>YOLOv5n-0.5-face, 32-bit float</i></td><td class="n">0.842 [0.811, 0.874]</td><td>—</td><td class="n">0.470</td><td class="n">0.819</td><td class="n">0.07</td><td class="n">0.60 / 0.85 / 0.96</td></tr>
+<tr><td>YOLOv5n-0.5-face, post-training, per-channel</td><td class="n"><b>0.848</b> [0.816, 0.879]</td><td class="n">+0.006</td><td class="n">0.463 (−0.007)</td><td class="n">0.821</td><td class="n">0.07</td><td class="n">0.61 / 0.85 / 0.96</td></tr>
+<tr><td>YOLOv5n-0.5-face, quantization-aware training, per-channel</td><td class="n">0.844 [0.808, 0.879]</td><td class="n">+0.002</td><td class="n">0.437 (−0.033)</td><td class="n">0.828</td><td class="n">0.07</td><td class="n">0.61 / 0.86 / 0.97</td></tr>
+</tbody></table></div>
+<figure><img src="assets/accuracy.svg" alt="Dot plot of AP50 with intervals and AP50:95 for every model and method"><figcaption>Figure 2. Accuracy of every model and method. Hollow dots: 32-bit float.</figcaption></figure>
+<figure><img src="assets/quant_change.svg" alt="Bars of the change in AP50 and AP50:95 from float for every quantized model"><figcaption>Figure 3. Change from float caused by each quantization method, in AP points (×100).</figcaption></figure>
+<div class="tablewrap"><table>
+<caption>Table 5. Speed, size and memory on the ESP32-S3 (70 test images, bench mode).</caption>
+<thead><tr><th>Model and method</th><th>Detection median / 95th percentile</th><th>Frames per second</th><th>Pre / inference / post (ms)</th><th>8-bit file (vs float)</th><th>Internal RAM used / min free</th><th>PSRAM used</th></tr></thead>
+<tbody>
+<tr><td>Stock two-stage detector (baseline)</td><td class="n">32.3 / 39.3&nbsp;ms</td><td class="n">31.0</td><td class="n">3.3 / 28.8 / 0.3</td><td class="n">191&nbsp;KB</td><td class="n">123 / 75&nbsp;KB</td><td class="n">356&nbsp;KB</td></tr>
+<tr><td>Stock ESPDet-Pico, 224×224</td><td class="n">111.7 / 112.8&nbsp;ms</td><td class="n">9.0</td><td class="n">7.5 / 103.4 / 0.8</td><td class="n">480&nbsp;KB</td><td class="n">120 / 77&nbsp;KB</td><td class="n">906&nbsp;KB</td></tr>
+<tr><td>ESPDet-Pico, post-training quantization</td><td class="n"><b>44.0</b> / 44.9&nbsp;ms</td><td class="n"><b>22.7</b></td><td class="n">3.3 / 40.1 / 0.7</td><td class="n">495&nbsp;KB (−65&nbsp;%)</td><td class="n">120 / 62&nbsp;KB</td><td class="n">647&nbsp;KB</td></tr>
+<tr><td>ESPDet-Pico, trained quantization thresholds</td><td class="n"><b>44.0</b> / 44.7&nbsp;ms</td><td class="n"><b>22.7</b></td><td class="n">3.3 / 40.1 / 0.7</td><td class="n">495&nbsp;KB (−65&nbsp;%)</td><td class="n">120 / 63&nbsp;KB</td><td class="n">647&nbsp;KB</td></tr>
+<tr><td>SCRFD-0.5GF, four methods</td><td class="n">128.0–128.6 / 128.9–129.4&nbsp;ms</td><td class="n">7.8</td><td class="n">4.3 / 123.3–123.7 / 0.5</td><td class="n">652–777&nbsp;KB (−73 to −67&nbsp;%)</td><td class="n">20 / 176&nbsp;KB</td><td class="n">877–1,002&nbsp;KB</td></tr>
+<tr><td>YOLOv5n-0.5-face, two methods</td><td class="n">191.3–191.6 / 192.1–192.2&nbsp;ms</td><td class="n">5.2</td><td class="n">4.2 / 186.5–186.8 / 0.5</td><td class="n">670&nbsp;KB (−62&nbsp;%)</td><td class="n">20 / 176&nbsp;KB</td><td class="n">916&nbsp;KB</td></tr>
+</tbody></table></div>
+<figure><img src="assets/latency.svg" alt="Bars of median detection time per model and method"><figcaption>Figure 4. Detection time per frame on the board.</figcaption></figure>
+<figure><img src="assets/size.svg" alt="Bars of float and 8-bit file sizes"><figcaption>Figure 5. File size, 32-bit float against 8-bit.</figcaption></figure>
+<figure><img src="assets/recall_size.svg" alt="Dot plots of recall for small, medium and large faces"><figcaption>Figure 6. Share of faces found by face size.</figcaption></figure>
+<div class="tablewrap"><table>
+<caption>Table 6. Full WIDER FACE validation set (3,226 images) at 160×128, official Easy / Medium / Hard AP (%). At 640&nbsp;px these networks score about 91 / 88 / 70; the drop here is resolution, not quantization.</caption>
+<thead><tr><th>Model and method</th><th>Easy</th><th>Medium</th><th>Hard</th></tr></thead>
+<tbody>
+<tr><td>ESPDet-Pico: float / post-training / trained thresholds</td><td class="n">60.0 / 55.4 / 57.0</td><td class="n">47.2 / 41.6 / 43.1</td><td class="n">21.0 / 18.1 / 18.9</td></tr>
+<tr><td>SCRFD-0.5GF: float / post-training per-channel / per-tensor / quantization-aware per-channel / per-tensor</td><td class="n">62.7 / 62.3 / 62.3 / 62.7 / 62.5</td><td class="n">39.5 / 39.3 / 39.4 / 39.4 / 39.3</td><td class="n">16.5 / 16.4 / 16.4 / 16.4 / 16.4</td></tr>
+<tr><td>YOLOv5n-0.5-face: float / post-training / quantization-aware</td><td class="n">69.2 / 68.3 / 67.6</td><td class="n">48.3 / 47.5 / 46.9</td><td class="n">20.2 / 19.8 / 19.6</td></tr>
+</tbody></table></div>
+
+<h2>9. Discussion</h2>
+<p><b>Hypothesis 1 (method changes accuracy, not speed): supported.</b> The methods of each model run within 0.6&nbsp;ms of each other: ESPDet-Pico 44.0&nbsp;ms for both, SCRFD-0.5GF 128.0–128.6&nbsp;ms and YOLOv5n-0.5-face 191.3–191.6&nbsp;ms. The graph and kernels are the same; only the stored numbers differ.</p>
+<p><b>Hypothesis 2 (quantization-aware training recovers the post-training loss, most for SCRFD-0.5GF): not supported.</b> Post-training quantization with free scales lost almost nothing, so there was nothing to recover: SCRFD-0.5GF AP50 +0.001 and AP50:95 −0.006; YOLOv5n-0.5-face +0.006 and −0.007.
+<ul>
+  <li><b>SCRFD-0.5GF:</b> quantization-aware training per-channel gave the best test AP50 (0.819), but within the ±0.04 interval and not on the validation set.</li>
+  <li><b>YOLOv5n-0.5-face:</b> it lowered AP50:95 to 0.437 (−0.033), and its best epoch was the first. Ten epochs of fake-quantized fine-tuning at a small learning rate moved the box regression away from the float optimum without a gain in detection.</li>
+  <li><b>Optimistic training scores:</b> the training-time (fake-quantized) score overstated the exported model by 0.006–0.011 AP50. For YOLOv5n-0.5-face the loss splits about equally between the conversion step (0.859 → 0.853) and the TensorFlow Lite export (→ 0.851); part of it is the optimism of choosing the best of ten noisy epochs.</li>
+</ul></p>
+<p><b>Hypothesis 3 (per-channel beats per-tensor): not supported for SCRFD-0.5GF.</b> The two are equal after both methods: AP50 0.813 against 0.814 after post-training, 0.819 against 0.811 after quantization-aware training, all within noise. Per-tensor files are 16&nbsp;% smaller (652 against 777&nbsp;KB) and run at the same speed. With these models per-tensor weights are the better choice.</p>
+<p><b>Hypothesis 4 (free scales beat power-of-two scales; descriptive): consistent.</b> Espressif's power-of-two post-training quantization is the only method with a clear accuracy cost: −0.049 AP50:95 and 2.9–5.6 WIDER points for ESPDet-Pico, against at most −0.007 AP50:95 with free scales. Rounding each scale to a power of two can waste up to one bit of range per tensor. Trained quantization thresholds recovered about half of that (AP50:95 −0.026, AP50 back to float) in 10 minutes without labels. The models and runtimes differ, so this is a description, not a controlled comparison.</p>
+<p><b>Speed is a memory question.</b> At the same 160×128 input, ESPDet-Pico on ESP-DL takes 44&nbsp;ms and SCRFD-0.5GF on TensorFlow Lite Micro 128&nbsp;ms.
+<ul>
+  <li><b>Working memory:</b> ESP-DL keeps ESPDet-Pico's working memory in internal RAM. TensorFlow Lite Micro needs about 220&nbsp;KB for SCRFD-0.5GF, more than the internal budget, so it sits in PSRAM and the convolutions become memory-bound. The per-operator profile for SCRFD-0.5GF is convolutions 60&nbsp;%, depthwise convolutions 31&nbsp;%, padding 7&nbsp;%.</li>
+  <li><b>YOLOv5n-0.5-face overhead:</b> it adds 108 transpose, reshape and re-quantize operations from its channel shuffles, which have no optimized kernels.</li>
+  <li><b>The baseline:</b> 32.3&nbsp;ms here, against 45.3&nbsp;ms recorded at the midterm with the camera streaming and competing for memory bandwidth.</li>
+</ul></p>
+<p><b>Hypothesis 6 (single-stage models beat the baseline on small faces): supported.</b> As shipped, the stock two-stage detector found none of the small faces and 7&nbsp;% of the medium ones; every trained model found 43–61&nbsp;% of small faces. Its overall AP50 of 0.157 needs context:
+<ul>
+  <li><b>Fixed proposal threshold:</b> the first stage proposes only faces scoring 0.5 or higher, a fixed setting in Espressif's pipeline that our firmware keeps. Its precision–recall curve is therefore truncated, and the score measures the model as deployed, not its best possible operating point.</li>
+  <li><b>Difficult test images:</b> the WIDER test images contain varied poses and lighting, unlike the close frontal face it tracked well at the midterm.</li>
+</ul></p>
+<p><b>The stock ESPDet-Pico is the most accurate model.</b> Measured on the board, Espressif's 224×224 ESPDet-Pico scores AP50 0.894 and AP50:95 0.562, ahead of our best (YOLOv5n-0.5-face, 0.848 and 0.463), at 111.7&nbsp;ms. Two caveats:
+<ul>
+  <li><b>Input size and training:</b> it sees 2.5× more pixels than our 160×128 models and was trained by Espressif on data we don't know.</li>
+  <li><b>Possible overlap:</b> if that data includes WIDER FACE validation images, its test score is inflated, because our test set is drawn from WIDER validation.</li>
+</ul>
+Even so, it changes the picture. SCRFD-0.5GF and YOLOv5n-0.5-face, held back by TensorFlow Lite Micro's working memory in PSRAM, are beaten by it on both accuracy and speed. Our own ESPDet-Pico, same architecture at 160×128 trained from scratch, is 2.5× faster but 0.144 AP50 less accurate.</p>
+<p><b>Hypothesis 5 (tracking follows frame rate)</b> needs the closed-loop rig runs, which are not yet complete.</p>
+
+<h2>10. Limitations</h2>
+<ul>
+  <li><b>Each model was trained once with one seed.</b> The confidence intervals cover test-set sampling, not training variance, and differences under about 0.04 AP50 are not significant.</li>
+  <li><b>The test images are from WIDER FACE and COCO, not from the OV2640 camera.</b> The camera itself enters only in the closed-loop tests.</li>
+  <li><b>The runtimes differ between toolchains.</b> Comparisons across ESPDet-Pico and the TensorFlow Lite Micro models confound model, quantization scheme and runtime. Single-variable conclusions come only from comparisons within one model.</li>
+  <li><b>Trained quantization thresholds and quantization-aware training differ in more than scale constraints:</b> the former uses no labels and optimises block by block.</li>
+  <li><b>The stock ESPDet-Pico's training data is unknown.</b> Its high test score may partly reflect overlap with WIDER FACE validation images.</li>
+  <li><b>Only per-channel versions of YOLOv5n-0.5-face were run.</b> The per-tensor versions were optional and not run.</li>
+  <li><b>The closed-loop rig evaluation is incomplete.</b> Hypothesis 5 is untested.</li>
+</ul>
+
+<h2>11. Conclusion</h2>
+<p>On this microcontroller, the choice of quantization method mattered much less than expected, and the choice of model and runtime mattered much more.
+<ul>
+  <li><b>Free-scale post-training quantization</b> was close to free in accuracy (within ±0.006 AP50 of float), cut file sizes by 62–73&nbsp;%, and took about 3 minutes per model. Use it.</li>
+  <li><b>Quantization-aware training</b> took about six times the compute plus labelled data, and gave no measurable improvement. It hurt YOLOv5n-0.5-face's box precision.</li>
+  <li><b>Per-tensor weight scales</b> matched per-channel accuracy with 16&nbsp;% smaller files.</li>
+  <li><b>Espressif's power-of-two constraint</b> had a real cost in box precision, which trained quantization thresholds cut in half at low cost. We would use it for any ESP-DL model.</li>
+</ul></p>
+<p>Speed was set by the model, the input size and where the working memory lives, never by the method. The accuracy-against-speed frontier is formed by three ESP-DL models:
+<ul>
+  <li>Espressif's stock two-stage detector: 31 frames per second, but AP50 0.157 as shipped;</li>
+  <li>our 160×128 ESPDet-Pico with trained quantization thresholds: 22.7 frames per second, AP50 0.75;</li>
+  <li>Espressif's stock 224×224 ESPDet-Pico: 9.0 frames per second, AP50 0.89.</li>
+</ul>
+SCRFD-0.5GF (7.8 frames per second, AP50 0.81–0.82) and YOLOv5n-0.5-face (5.2 frames per second, AP50 0.85, the best small-face recall among our models) are beaten by the stock ESPDet-Pico on this chip.</p>
+<p>For the tracker we provisionally choose between the two ESPDet-Pico models, on the closed-loop rig: ours for frame rate, Espressif's for accuracy. The clearest next steps:
+<ul>
+  <li><b>Fine-tune the stock ESPDet-Pico</b> from Espressif's weights, which would separate the effect of input size from that of training.</li>
+  <li><b>Split TensorFlow Lite Micro's working memory</b> so that its most-used buffers fit in internal RAM.</li>
+</ul></p>
+
+<h2>12. Reproducibility</h2>
+<p>All code, recipes, model packages and this report are in the repository <a href="https://github.com/briplomo1/pan-tilt-camera">github.com/briplomo1/pan-tilt-camera</a>.
+<ul>
+  <li><b>Recipes:</b> each model and method combination has one recipe file under <code>infra/aws/rows/</code>, merged with shared settings in <code>base.yaml</code>.</li>
+  <li><b>Jobs:</b> training and quantization run as SageMaker jobs (<code>tools/aws/jobs.py</code>). Each job records its code hash, container image digest and dataset version.</li>
+  <li><b>Device runs:</b> every board run writes its deploy record and per-frame log under <code>results/</code>. That folder is archived outside the repository; every number in the tables and figures is also in <code>docs/assets/results.json</code>, with the result file it came from.</li>
+  <li><b>Figures:</b> drawn from those files by <code>tools/report/figures.py</code>.</li>
+  <li><b>Details:</b> the full experiment plan is <code>docs/EXPERIMENT_PLAN.md</code>, and <code>docs/USAGE.md</code> lists every tool.</li>
+</ul></p>
+<p><b>Use of generative AI.</b> AI coding assistants were used to help write the project tooling, the web page and this report. All results come from the code and result files in the repository.</p>
+
+<h2>References</h2>
+<ol class="refs">
+<li>B. Jacob, S. Kligys, B. Chen, M. Zhu, M. Tang, A. Howard, H. Adam, D. Kalenichenko. "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference." <i>CVPR</i>, 2018.</li>
+<li>R. Krishnamoorthi. "Quantizing Deep Convolutional Networks for Efficient Inference: A Whitepaper." arXiv:1806.08342, 2018.</li>
+<li>M. Nagel, M. Fournarakis, R. A. Amjad, Y. Bondarenko, M. van Baalen, T. Blankevoort. "A White Paper on Neural Network Quantization." arXiv:2106.08295, 2021.</li>
+<li>Y. Bengio, N. Léonard, A. Courville. "Estimating or Propagating Gradients Through Stochastic Neurons for Conditional Computation." arXiv:1308.3432, 2013.</li>
+<li>S. R. Jain, A. Gural, M. Wu, C. H. Dick. "Trained Quantization Thresholds for Accurate and Efficient Fixed-Point Inference of Deep Neural Networks." <i>MLSys</i>, 2020.</li>
+<li>J. Guo, J. Deng, A. Lattas, S. Zafeiriou. "Sample and Computation Redistribution for Efficient Face Detection." <i>ICLR</i>, 2022 (arXiv:2105.04714).</li>
+<li>D. Qi, W. Tan, Q. Yao, J. Liu. "YOLO5Face: Why Reinventing a Face Detector." <i>ECCV Workshops</i>, 2022 (arXiv:2105.12931).</li>
+<li>R. David, J. Duke, A. Jain, V. Janapa Reddi, N. Jeffries, J. Li, N. Kreeger, I. Nappier, M. Natraj, S. Regev, R. Rhodes, T. Wang, P. Warden. "TensorFlow Lite Micro: Embedded Machine Learning for TinyML Systems." <i>MLSys</i>, 2021.</li>
+<li>S. Zhang, C. Chi, Y. Yao, Z. Lei, S. Z. Li. "Bridging the Gap Between Anchor-based and Anchor-free Detection via Adaptive Training Sample Selection." <i>CVPR</i>, 2020.</li>
+<li>X. Li, W. Wang, L. Wu, S. Chen, X. Hu, J. Li, J. Tang, J. Yang. "Generalized Focal Loss: Learning Qualified and Distributed Bounding Boxes for Dense Object Detection." <i>NeurIPS</i>, 2020.</li>
+<li>Z. Zheng, P. Wang, W. Liu, J. Li, R. Ye, D. Ren. "Distance-IoU Loss: Faster and Better Learning for Bounding Box Regression." <i>AAAI</i>, 2020.</li>
+<li>A. G. Howard, M. Zhu, B. Chen, D. Kalenichenko, W. Wang, T. Weyand, M. Andreetto, H. Adam. "MobileNets: Efficient Convolutional Neural Networks for Mobile Vision Applications." arXiv:1704.04861, 2017.</li>
+<li>N. Ma, X. Zhang, H.-T. Zheng, J. Sun. "ShuffleNet V2: Practical Guidelines for Efficient CNN Architecture Design." <i>ECCV</i>, 2018.</li>
+<li>G. Jocher, J. Qiu. "Ultralytics YOLO11." Software, 2024. https://github.com/ultralytics/ultralytics</li>
+<li>S. Yang, P. Luo, C. C. Loy, X. Tang. "WIDER FACE: A Face Detection Benchmark." <i>CVPR</i>, 2016.</li>
+<li>Espressif Systems. ESP-DL, ESP-PPQ, esp-detection, ESP-NN and esp-tflite-micro. Software, 2024–2026. https://github.com/espressif</li>
+<li>OpenPPL. "PPQ: PPL Quantization Tool." Software. https://github.com/OpenPPL/ppq</li>
+<li>T.-Y. Lin, M. Maire, S. Belongie, J. Hays, P. Perona, D. Ramanan, P. Dollár, C. L. Zitnick. "Microsoft COCO: Common Objects in Context." <i>ECCV</i>, 2014.</li>
+<li>W. Wu, H. Peng, S. Yu. "YuNet: A Tiny Millisecond-level Face Detector." <i>Machine Intelligence Research</i> 20, 2023.</li>
+<li>B. Efron, R. J. Tibshirani. <i>An Introduction to the Bootstrap</i>. Chapman &amp; Hall, 1993.</li>
+<li>J. Ansel et al. "PyTorch 2: Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation." <i>ASPLOS</i>, 2024.</li>
+</ol>
+</div>
+</body>
+</html>

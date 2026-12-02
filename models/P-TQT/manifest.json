@@ -1,0 +1,34 @@
+{
+  "row": "P-TQT",
+  "backend": "esp-dl",
+  "head": "espdet",
+  "files": [
+    "p_tqt.espdl"
+  ],
+  "input": [
+    160,
+    128
+  ],
+  "score_threshold": 0.1824,
+  "nms_iou": 0.5,
+  "max_detections": 20,
+  "quantization": "E2 TQT w8a8 pot per-tensor",
+  "arena_bytes": 0,
+  "source": {
+    "float_checkpoint": "P-F (esp-detection 28de590, tools/train/pico_train.py)",
+    "method": "E2 TQT w8a8 pot per-tensor",
+    "recipe": "infra/aws/rows/P-TQT.yaml",
+    "job": {
+      "job": "quant-P-TQT",
+      "run": "pt-quant-P-TQT-1201-225103",
+      "code": {
+        "code_hash": "14cfc764b8f5",
+        "commit": "dbd52fd",
+        "dirty": true,
+        "files": 98
+      },
+      "image": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-esp@sha256:66e7cf4966374c603f09eb6c39781ae48f74680fc24c26d5c95350dd642a237b",
+      "data_version": "data/v3"
+    }
+  }
+}

@@ -94,6 +94,7 @@ Protocol v2 (2026-10-25): flash the current firmware before using these tools; v
 | `python tools/eval/compare.py results/*.score.json --baseline espdl-msrmnp-s8 [--paired espdl-msrmnp-s8 --gt gt.json]` | one table (markdown + CSV) of accuracy, per-stage latency and memory, plus a Pareto plot |
 | `python tools/rig/virtual_gimbal.py wide.mp4 --hfov 90 --gt wide.gt.json --model A [--filter off] [--show]` | each model steers a camera window through the same wide video with the firmware's controller; slow models skip frames |
 | `python tools/eval/closed_loop.py <live-*.jsonl, clip-*.jsonl or vg-*.jsonl>` | tracking metrics: detected %, losses, centring, mount speed; with ground truth also RMS error, time on target, lock ratio, reacquire time |
+| `python tools/rig/make_target_video.py [--face photo.jpg] [--screen-width-cm 60] [--distance-cm 60]` | closed-loop rig target: `data/rig/target.mp4` (one face on grey: hold, horizontal sines at 10 / 20 / 40 deg/s, vertical sines, figure-8, ±15° steps, a 2 s occlusion, a 30 s random wander; 122 s) and `target.csv` with the face's true screen position and camera angle for every frame. Play it full screen on a monitor facing the gimbal at the stated distance |
 
 Kalman filter A/B on the robot: in `live_view.py` press `f` to switch the filter, `r` to record each
 condition, then compare the two `live-*.jsonl` files with `closed_loop.py`.

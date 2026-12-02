@@ -1,0 +1,339 @@
+{
+ "S-F": {
+  "model": "SCRFD-0.5GF",
+  "method": "32-bit float (PC reference)",
+  "kind": "float",
+  "sources": [
+   "results/aws/pt-float-S-1201-190507/float_S-F.json"
+  ],
+  "ap50": 0.8117196118670277,
+  "ap50_ci": [
+   0.7723181895135023,
+   0.847772631614511
+  ],
+  "ap50_95": 0.47110270280020555,
+  "recall": 0.7356521739130435,
+  "fp_per_no_face_frame": 0.09,
+  "recall_by_size": {
+   "S": 0.33587786259541985,
+   "M": 0.8178913738019169,
+   "L": 0.9389312977099237
+  },
+  "a_val_op_ap50": 0.8196247601787308,
+  "bytes": 2387160
+ },
+ "S-PC": {
+  "model": "SCRFD-0.5GF",
+  "method": "Post-training quantization, per-channel",
+  "kind": "ptq-pc",
+  "sources": [
+   "results/aws/pt-ptq-S-PC-1201-211936/quantize_S-PC.json",
+   "results/20261201-225629_lat_S-PC.summary.json"
+  ],
+  "ap50": 0.813193594375846,
+  "ap50_ci": [
+   0.7749168798929564,
+   0.8493012153041125
+  ],
+  "ap50_95": 0.4654859936032335,
+  "recall": 0.7756521739130435,
+  "fp_per_no_face_frame": 0.12,
+  "recall_by_size": {
+   "S": 0.42748091603053434,
+   "M": 0.853035143769968,
+   "L": 0.9389312977099237
+  },
+  "a_val_op_ap50": 0.8157021239476817,
+  "bytes": 776680,
+  "detect_ms": 128.08749999999998,
+  "detect_p95_ms": 128.8721,
+  "min_free_internal": 175627
+ },
+ "S-PT": {
+  "model": "SCRFD-0.5GF",
+  "method": "Post-training quantization, per-tensor",
+  "kind": "ptq-pt",
+  "sources": [
+   "results/aws/pt-ptq-S-PT-1201-211942/quantize_S-PT.json",
+   "results/20261201-225726_lat_S-PT.summary.json"
+  ],
+  "ap50": 0.8136043626589547,
+  "ap50_ci": [
+   0.7761723505587242,
+   0.8496122392979296
+  ],
+  "ap50_95": 0.46613449623415415,
+  "recall": 0.7791304347826087,
+  "fp_per_no_face_frame": 0.13,
+  "recall_by_size": {
+   "S": 0.4351145038167939,
+   "M": 0.8562300319488818,
+   "L": 0.9389312977099237
+  },
+  "a_val_op_ap50": 0.8150202837385605,
+  "bytes": 651944,
+  "detect_ms": 128.039,
+  "detect_p95_ms": 129.17204999999998,
+  "min_free_internal": 175563
+ },
+ "S-QC": {
+  "model": "SCRFD-0.5GF",
+  "method": "Quantization-aware training, per-channel",
+  "kind": "qat-pc",
+  "sources": [
+   "results/aws/pt-qat-S-QC-1201-214056/quantize_S-QC.json",
+   "results/20261201-225823_lat_S-QC.summary.json"
+  ],
+  "ap50": 0.8193842015817911,
+  "ap50_ci": [
+   0.7794918294620256,
+   0.8564199367419415
+  ],
+  "ap50_95": 0.474896379324406,
+  "recall": 0.7721739130434783,
+  "fp_per_no_face_frame": 0.09,
+  "recall_by_size": {
+   "S": 0.42748091603053434,
+   "M": 0.8370607028753994,
+   "L": 0.9618320610687023
+  },
+  "a_val_op_ap50": 0.8139081879881946,
+  "bytes": 776760,
+  "detect_ms": 128.4435,
+  "detect_p95_ms": 129.39925,
+  "min_free_internal": 175883
+ },
+ "S-QT": {
+  "model": "SCRFD-0.5GF",
+  "method": "Quantization-aware training, per-tensor",
+  "kind": "qat-pt",
+  "sources": [
+   "results/aws/pt-qat-S-QT-1201-214102/quantize_S-QT.json",
+   "results/20261201-225920_lat_S-QT.summary.json"
+  ],
+  "ap50": 0.8105228351623471,
+  "ap50_ci": [
+   0.7722805873251362,
+   0.8477334512161094
+  ],
+  "ap50_95": 0.4703208945213939,
+  "recall": 0.7704347826086957,
+  "fp_per_no_face_frame": 0.1,
+  "recall_by_size": {
+   "S": 0.42748091603053434,
+   "M": 0.8338658146964856,
+   "L": 0.9618320610687023
+  },
+  "a_val_op_ap50": 0.8091562128630864,
+  "bytes": 652024,
+  "detect_ms": 128.588,
+  "detect_p95_ms": 129.42239999999998,
+  "min_free_internal": 176011
+ },
+ "Y-F": {
+  "model": "YOLOv5n-0.5-face",
+  "method": "32-bit float (PC reference)",
+  "kind": "float",
+  "sources": [
+   "results/aws/pt-float-Y-1201-190512/float_Y-F.json"
+  ],
+  "ap50": 0.8418528981557504,
+  "ap50_ci": [
+   0.8105745808786341,
+   0.8737242117021208
+  ],
+  "ap50_95": 0.47008294097196995,
+  "recall": 0.8191304347826087,
+  "fp_per_no_face_frame": 0.07,
+  "recall_by_size": {
+   "S": 0.5954198473282443,
+   "M": 0.853035143769968,
+   "L": 0.9618320610687023
+  },
+  "a_val_op_ap50": 0.8588135348221676,
+  "bytes": 1766424
+ },
+ "Y-PC": {
+  "model": "YOLOv5n-0.5-face",
+  "method": "Post-training quantization, per-channel",
+  "kind": "ptq-pc",
+  "sources": [
+   "results/aws/pt-ptq-Y-PC-1201-223947/quantize_Y-PC.json",
+   "results/20261201-230017_lat_Y-PC.summary.json"
+  ],
+  "ap50": 0.8478314653226923,
+  "ap50_ci": [
+   0.8158787242052429,
+   0.8785525701430241
+  ],
+  "ap50_95": 0.4628813090939925,
+  "recall": 0.8208695652173913,
+  "fp_per_no_face_frame": 0.07,
+  "recall_by_size": {
+   "S": 0.6106870229007634,
+   "M": 0.8498402555910544,
+   "L": 0.9618320610687023
+  },
+  "a_val_op_ap50": 0.8514125243756004,
+  "bytes": 669728,
+  "detect_ms": 191.25650000000002,
+  "detect_p95_ms": 192.1269,
+  "min_free_internal": 176831
+ },
+ "Y-QC": {
+  "model": "YOLOv5n-0.5-face",
+  "method": "Quantization-aware training, per-channel",
+  "kind": "qat-pc",
+  "sources": [
+   "results/aws/pt-qat-Y-QC-1201-223940/quantize_Y-QC.json",
+   "results/20261201-230515_lat_Y-QC.summary.json"
+  ],
+  "ap50": 0.843924475414067,
+  "ap50_ci": [
+   0.8081267191217184,
+   0.8791619463188223
+  ],
+  "ap50_95": 0.4369796099727499,
+  "recall": 0.8278260869565217,
+  "fp_per_no_face_frame": 0.07,
+  "recall_by_size": {
+   "S": 0.6106870229007634,
+   "M": 0.8594249201277955,
+   "L": 0.9694656488549618
+  },
+  "a_val_op_ap50": 0.8512395109823898,
+  "bytes": 669928,
+  "detect_ms": 191.55700000000002,
+  "detect_p95_ms": 192.19119999999998,
+  "min_free_internal": 176447
+ },
+ "P-F": {
+  "model": "ESPDet-Pico (trained by us)",
+  "method": "32-bit float (PC reference)",
+  "kind": "float",
+  "sources": [
+   "results/aws/pt-train-P-1201-190516/float_P-F.json"
+  ],
+  "ap50": 0.7493373446856838,
+  "ap50_ci": [
+   0.7116239334275795,
+   0.7858407413747629
+  ],
+  "ap50_95": 0.3970210384310911,
+  "recall": 0.7182608695652174,
+  "fp_per_no_face_frame": 0.13,
+  "recall_by_size": {
+   "S": 0.48854961832061067,
+   "M": 0.7476038338658147,
+   "L": 0.8778625954198473
+  },
+  "a_val_op_ap50": 0.793605813602191,
+  "bytes": 1415436
+ },
+ "P-PTQ": {
+  "model": "ESPDet-Pico (trained by us)",
+  "method": "Post-training quantization, power-of-two (Espressif)",
+  "kind": "ptq-pt",
+  "sources": [
+   "results/aws/pt-quant-P-PTQ-1201-225057/quantize_P-PTQ.json",
+   "results/20261201-230612_lat_P-PTQ.summary.json"
+  ],
+  "ap50": 0.7392196909959415,
+  "ap50_ci": [
+   0.6977890481431288,
+   0.779388121397353
+  ],
+  "ap50_95": 0.34803665649950355,
+  "recall": 0.7078260869565217,
+  "fp_per_no_face_frame": 0.11,
+  "recall_by_size": {
+   "S": 0.48091603053435117,
+   "M": 0.7380191693290735,
+   "L": 0.8625954198473282
+  },
+  "a_val_op_ap50": 0.7780014193444257,
+  "bytes": 495120,
+  "detect_ms": 44.0355,
+  "detect_p95_ms": 44.94545,
+  "min_free_internal": 61727
+ },
+ "P-TQT": {
+  "model": "ESPDet-Pico (trained by us)",
+  "method": "Trained quantization thresholds, power-of-two (Espressif)",
+  "kind": "qat-pt",
+  "sources": [
+   "results/aws/pt-quant-P-TQT-1201-225103/quantize_P-TQT.json",
+   "results/20261201-233239_lat_P-TQT.summary.json"
+  ],
+  "ap50": 0.7503954406994688,
+  "ap50_ci": [
+   0.7113519604785161,
+   0.7905718716318406
+  ],
+  "ap50_95": 0.3713854372979424,
+  "recall": 0.711304347826087,
+  "fp_per_no_face_frame": 0.07,
+  "recall_by_size": {
+   "S": 0.42748091603053434,
+   "M": 0.7539936102236422,
+   "L": 0.8931297709923665
+  },
+  "a_val_op_ap50": 0.7690080972735739,
+  "bytes": 495104,
+  "detect_ms": 44.0035,
+  "detect_p95_ms": 44.669599999999996,
+  "min_free_internal": 63311
+ },
+ "B0": {
+  "model": "Espressif stock models (no training)",
+  "method": "Stock two-stage detector (baseline)",
+  "kind": "stock",
+  "sources": [
+   "results/20261201-232138_a_test_B0.score.json",
+   "results/20261201-230205_lat_B0.summary.json"
+  ],
+  "ap50": 0.1565973534971644,
+  "ap50_ci": [
+   0.12766520392359335,
+   0.18786102027581142
+  ],
+  "ap50_95": 0.1048270773493299,
+  "recall": 0.1582608695652174,
+  "fp_per_no_face_frame": 0.01,
+  "recall_by_size": {
+   "S": 0.0,
+   "M": 0.0670926517571885,
+   "L": 0.5343511450381679
+  },
+  "detect_ms": 32.2795,
+  "detect_p95_ms": 39.31785,
+  "min_free_internal": 75211,
+  "bytes": 191136
+ },
+ "P-stock": {
+  "model": "Espressif stock models (no training)",
+  "method": "Stock ESPDet-Pico, 224\u00d7224",
+  "kind": "stock",
+  "sources": [
+   "results/20261201-234213_a_test_P-stock.score.json",
+   "results/20261201-230115_lat_P-stock.summary.json"
+  ],
+  "ap50": 0.8939316031469735,
+  "ap50_ci": [
+   0.8657673008366684,
+   0.920029077861637
+  ],
+  "ap50_95": 0.5617688458539687,
+  "recall": 0.7982608695652174,
+  "fp_per_no_face_frame": 0.0,
+  "recall_by_size": {
+   "S": 0.4580152671755725,
+   "M": 0.8722044728434505,
+   "L": 0.9618320610687023
+  },
+  "detect_ms": 111.69749999999999,
+  "detect_p95_ms": 112.7717,
+  "min_free_internal": 76815,
+  "bytes": 480384
+ }
+}

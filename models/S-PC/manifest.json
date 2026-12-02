@@ -1,0 +1,35 @@
+{
+  "row": "S-PC",
+  "backend": "tflite-micro",
+  "head": "scrfd",
+  "files": [
+    "s_pc.tflite"
+  ],
+  "input": [
+    160,
+    128
+  ],
+  "score_threshold": 0.3047,
+  "nms_iou": 0.5,
+  "max_detections": 20,
+  "quantization": "T1 PTQ w8a8 per-channel",
+  "arena_bytes": 0,
+  "head_params": {},
+  "source": {
+    "float_checkpoint": "S-F (S-F)",
+    "method": "T1 PTQ w8a8 per-channel",
+    "recipe": "infra/aws/rows/S-PC.yaml",
+    "job": {
+      "job": "ptq-S-PC",
+      "run": "pt-ptq-S-PC-1201-211936",
+      "code": {
+        "code_hash": "2796d748e8e2",
+        "commit": "dbd52fd",
+        "dirty": false,
+        "files": 98
+      },
+      "image": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-tflm@sha256:28fd5fa0ff8a6d8579d36e8eeda241124d00e18b370d7574184ca70885a139a1",
+      "data_version": "data/v3"
+    }
+  }
+}

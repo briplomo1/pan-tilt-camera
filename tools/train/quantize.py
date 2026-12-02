@@ -172,6 +172,10 @@ def main(argv: list[str] | None = None) -> None:
         for ds in (cal_ds, valop_ds, test_ds, train_ds):
             ds.keys = data.subset(ds.keys, args.limit)
     sample = torch.stack([cal_ds[i][0] for i in range(2)]).float()
+    # Output shapes for the TFLite runner, taken now: the prepared model shares the float model's parameters, so
+    # moving it to the GPU for QAT moves those too
+    with torch.no_grad():
+        shapes = [tuple(o.shape) for o in model.eval()(sample[:1])]
     report: dict = {"row": args.row, "run": env.run_info(), "smoke": bool(args.epochs or args.limit or args.pretrained),
                     "method": QUANT_TEXT[(r["method"], r["weights"])], "float_row": r["float_row"]}
 
@@ -185,6 +189,16 @@ def main(argv: list[str] | None = None) -> None:
         report["calibration_images"] = calibrate(m, cal_ds, r["ptq"]["batch"], device, workers)
         q = pt2e.convert(m.cpu(), qat=False)
 
+    # Where accuracy goes between the fake-quant graph and the .tflite: the converted PT2E graph (int8
+    # quantize / dequantize in PyTorch) on A-val-op. Diagnostic only, so a failure doesn't stop the job
+    params = s.head_params(net)
+    try:
+        converted = evaluate.run(evaluate.torch_runner(q, "cpu"), s.decode, params, valop_ds, workers=workers)
+        report["converted_pt2e_ap50_val_op"] = evaluate.ap50(converted)
+        print(f"converted PT2E graph: A-val-op AP50 {report['converted_pt2e_ap50_val_op']:.4f}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        report["converted_pt2e_ap50_val_op"] = f"failed: {e!r}"[:300]
+
     tflite_path = out / f"model_{args.row}.tflite"
     nhwc = sample[:1].permute(0, 2, 3, 1).contiguous()
     tflite = pt2e.to_tflite(q, nhwc, per_channel, is_qat, tflite_path)
@@ -194,9 +208,6 @@ def main(argv: list[str] | None = None) -> None:
                          f"I/O {report['tflite']['inputs']} {report['tflite']['outputs']}")
 
     # Simulated int8 accuracy with the device's pipeline and post-processing
-    with torch.no_grad():
-        shapes = [tuple(o.shape) for o in model.eval()(sample[:1])]
-    params = s.head_params(net)
     runner = evaluate.tflite_runner(tflite_path, shapes)
     valop = evaluate.run(runner, s.decode, params, valop_ds, workers=workers)
     threshold = evaluate.m.operating_threshold(valop, r["eval"]["max_fp_per_frame"])

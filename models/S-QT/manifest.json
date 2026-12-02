@@ -1,0 +1,35 @@
+{
+  "row": "S-QT",
+  "backend": "tflite-micro",
+  "head": "scrfd",
+  "files": [
+    "s_qt.tflite"
+  ],
+  "input": [
+    160,
+    128
+  ],
+  "score_threshold": 0.3281,
+  "nms_iou": 0.5,
+  "max_detections": 20,
+  "quantization": "T2 QAT w8a8 per-tensor",
+  "arena_bytes": 0,
+  "head_params": {},
+  "source": {
+    "float_checkpoint": "S-F (S-F)",
+    "method": "T2 QAT w8a8 per-tensor",
+    "recipe": "infra/aws/rows/S-QT.yaml",
+    "job": {
+      "job": "qat-S-QT",
+      "run": "pt-qat-S-QT-1201-214102",
+      "code": {
+        "code_hash": "679e10a3fb10",
+        "commit": "dbd52fd",
+        "dirty": true,
+        "files": 98
+      },
+      "image": "899212678931.dkr.ecr.us-east-1.amazonaws.com/pan-tilt/train-tflm@sha256:28fd5fa0ff8a6d8579d36e8eeda241124d00e18b370d7574184ca70885a139a1",
+      "data_version": "data/v3"
+    }
+  }
+}

@@ -160,11 +160,10 @@ sets are on the laptop.
   90.92 / 88.37 / 74.77 vs 90.76 / 88.12 / 73.82; both within 1 point
 - [x] [task]+[board] **Input size** (`size-probe`, 2026-12-01): S-PC 79 / 128 / 217 / 492 ms at 128×96 / 160×128 /
   224×160 / 320×256 (arena in PSRAM at every size); none within 66 ms; **160×128 chosen** (user), table in §0.1
-- [ ] [sm] LR probe (§0.3.5), then train S-F and Y-F at that size; record A-val-op AP50 per epoch. The account's
-  on-demand quota is 1 × ml.g5.2xlarge for training: the jobs run one after another (spot capacity was unavailable
-  2026-12-01); `float-S` queued first
-- [ ] [sm] P-F (`train-P`, `tools/train/pico_train.py`): esp-detection at the common input size, rule-6 matching,
-  our A-val-op AP50 as fitness; ONNX at [h, w]. Can start before the size probe only if the size is then confirmed
+- [x] [sm] S-F (2026-12-01, g4dn.2xlarge on-demand): LR probe 0.005 / 0.01 / 0.02 → 0.802 / 0.805 / 0.795, lr 0.01;
+  early stop at epoch 47; A-val-op 0.820, A-test 0.812, WIDER val 62.7 / 39.5 / 16.5 at 160×128
+- [ ] [sm] Y-F (running): LR probe 0.801 / 0.771 / 0.767 → lr 0.005; anchors re-fitted; A-val-op 0.859 at epoch 88
+- [ ] [sm] P-F (`train-P`, running at 160×128, from scratch): A-val-op 0.793 at epoch 234 of 300
 - [ ] [pc] Fix the notebook headers (`14_scrfd_500m`, `20_teacher`, the deferred ones) to the §0.1 row IDs; create
   `15_yolov5n_face.ipynb` and `16_espdet_pico.ipynb`
 
@@ -174,7 +173,10 @@ sets are on the laptop.
 
 ## CP6. Quantize, deploy and measure every row (Dec 5–9)
 
-- [ ] [sm] S-PC, S-PT (T1); S-QC, S-QT (T2); Y-PC (T1); Y-QC (T2); P-PTQ (E1); P-TQT (E2)
+- [x] [sm] S-PC, S-PT (T1); S-QC, S-QT (T2) (2026-12-01): sim int8 A-test 0.813 / 0.814 / 0.819 / 0.811; packages in
+  `models/`. The first QAT runs crashed after training (float model left on the GPU); fixed in `quantize.py`
+- [ ] [sm] Y-PC (T1), Y-QC (T2) after Y-F; P-PTQ (E1), P-TQT (E2) after P-F (both Pico jobs smoke-tested on GPU)
+- [ ] [pc] Hand-check neg-val / neg-test (README of data/v3 still lists it as pending)
 - [ ] [board] For each row, B0 and P-stock included: `deploy.py models/<row>`, then
   `run_bench.py data/a/val_op --expect-row <row> --threshold 0.05 --tag val_op` (operating point) and
   `run_bench.py data/a/test --expect-row <row> --threshold 0.05 --tag a_test`
@@ -182,31 +184,32 @@ sets are on the laptop.
 - [ ] [pc] Paired tests: S-QC vs S-PC, S-PC vs S-PT, S-QC vs S-QT, Y-QC vs Y-PC, P-TQT vs P-PTQ, P-PTQ vs P-stock
 - [ ] [sm]+[board] If time allows: Y-PT, Y-QT; a second seed for S-PC and S-QC
 
-**Done when:** Table 6 (page) and the §9 rows are filled from named result files, with CIs.
+**Done when:** Tables 6–7 (page) and the §9 rows are filled from named result files, with CIs.
 
 ---
 
 ## CP7. Closed loop (Dec 6–10)
 
-- [ ] [pc] Rig: `tools/rig/target_display.py` (a face on the monitor: horizontal sine at 3 speeds, 15° step, 2 s
-  occlusion), host recorder that sends `Sync` and logs telemetry, target angle from the monitor geometry;
-  `closed_loop.py` reads rig logs
+- [x] [pc] Rig target (2026-12-01): `tools/rig/make_target_video.py` renders `data/rig/target.mp4` + per-frame truth
+  `target.csv` (hold, sines at 10 / 20 / 40 deg/s, figure-8, ±15° steps, 2 s occlusion, 30 s wander; 122 s)
+- [ ] [pc] Rig analysis: align a live telemetry log to the video (white sync flash / frame counter) and compute RMS
+  angular error, time on target, lock ratio and reacquire time per segment against `target.csv` (`closed_loop.py`)
 - [ ] [board] Rig calibration (centre on the screen, zero offset, distance measured)
 - [ ] [board] For each row in Table 7 (B0, P-stock, best P, best S, best Y; every row if time allows):
-  `deploy.py`, then 3 trials of every trajectory, filter on
-- [ ] [you][board] Live recordings of each Table 7 row tracking a person (`live_view.py`, `r`)
+  `deploy.py`, then 3 trials of every trajectory with the controller of record (proportional, Kalman off)
 
-**Done when:** Table 7 is filled and each of its rows has a video.
+**Done when:** Table 10 (page) is filled.
 
 ---
 
 ## CP8. Report (Dec 9–12)
 
-- [ ] [pc] `notebooks/90_results_analysis.ipynb`: Tables 6–7 and Figures 1–4 from `results/`
-- [ ] [pc] `docs/index.html`: replace every TBD; findings for H1–H6 (held / did not hold)
+- [ ] [pc] `notebooks/90_results_analysis.ipynb`: Tables 6–10 and Figures 1–4 from `results/`
+- [ ] [pc] `docs/index.html`: replace every TBD; findings for H1–H6 (held / did not hold). Updated 2026-12-01 with
+  the SCRFD results, the input-size probe and the corrected methods; slides and video removed from the page
 - [ ] [pc] Final report (`ProjectReport.docx`): §0.2 methods and §0.3 pipeline verbatim, results, limitations,
   reproducibility (commands, commits, seeds, deploy records)
-- [ ] [pc] Slides and presentation video; page links filled in
+- [ ] [pc] Report PDF linked from the page
 - [ ] [pc] Remove the unrelated `test_program.py` (check with Joshua first); tag the final commit; archive
   `results/` and the key recordings
 
