@@ -90,22 +90,38 @@ def scene_schedule(frames, fps) -> list:
 
 
 class Geometry:
-    """Pixels on the screen <-> angles seen from the camera (pinhole at distance D, centred on the screen)."""
+    """Pixels on the screen <-> pan / tilt angles seen from the gimbal.
 
-    def __init__(self, w_px, h_px, screen_w_cm, distance_cm):
-        self.w, self.h, self.d = w_px, h_px, distance_cm
+    The camera is at horizontal distance D from the screen, on the vertical line through its centre, and
+    `below` cm lower than the screen's centre (0 = level with it). Angles are relative to the rest direction,
+    the one that points at the screen centre (tilted up by atan(below / D)). Pan turns about a vertical axis,
+    so ax = atan(X / D); tilt is the elevation change, ay = rest elevation - atan((below + Y_up) / sqrt(D^2 + X^2))
+    (+y down, as on the screen).
+    """
+
+    def __init__(self, w_px, h_px, screen_w_cm, distance_cm, below_cm=0.0):
+        self.w, self.h, self.d, self.below = w_px, h_px, distance_cm, below_cm
         self.cm_per_px = screen_w_cm / w_px
+        self.rest = math.atan2(below_cm, distance_cm)          # elevation of the screen centre
 
     def to_px(self, ax, ay):
-        return (self.w / 2 + math.tan(math.radians(ax)) * self.d / self.cm_per_px,
-                self.h / 2 + math.tan(math.radians(ay)) * self.d / self.cm_per_px)
+        x_cm = math.tan(math.radians(ax)) * self.d
+        elevation = self.rest - math.radians(ay)
+        y_up = math.tan(elevation) * math.hypot(self.d, x_cm) - self.below
+        return self.w / 2 + x_cm / self.cm_per_px, self.h / 2 - y_up / self.cm_per_px
 
     def to_deg(self, x, y):
-        return (math.degrees(math.atan((x - self.w / 2) * self.cm_per_px / self.d)),
-                math.degrees(math.atan((y - self.h / 2) * self.cm_per_px / self.d)))
+        x_cm = (x - self.w / 2) * self.cm_per_px
+        y_up = (self.h / 2 - y) * self.cm_per_px
+        elevation = math.atan2(self.below + y_up, math.hypot(self.d, x_cm))
+        return math.degrees(math.atan2(x_cm, self.d)), math.degrees(self.rest - elevation)
 
     def half_angles(self):
-        return self.to_deg(self.w, self.h)
+        """Half extents (pan, tilt) that stay on the screen in every direction: the smaller of each pair."""
+        right, top = self.to_deg(self.w, 0)
+        _, bottom = self.to_deg(self.w / 2, self.h)
+        _, top_c = self.to_deg(self.w / 2, 0)
+        return right, min(abs(top), abs(bottom), abs(top_c))
 
 
 def face_sprite(path, box, face_h, margin=0.45):
@@ -144,7 +160,7 @@ def paste(frame, sprite, mask, cx, cy):
     frame[fy0:fy1, fx0:fx1] = (region * (1 - m) + s * m).astype(np.uint8)
 
 
-def build_path(fps, geo, face_half_deg, seed):
+def build_path(fps, geo, face_half_deg, seed, lead_hold=0.0):
     """[(segment, ax_deg, ay_deg, visible, flash)] for every frame."""
     hx, hy = geo.half_angles()
     ax_max, ay_max = hx - face_half_deg[0] - 1.0, hy - face_half_deg[1] - 1.0
@@ -170,9 +186,16 @@ def build_path(fps, geo, face_half_deg, seed):
             frames.append((name, v if axis == "x" else 0.0, v if axis == "y" else 0.0, True, False))
         pos[:] = [0.0, 0.0]
 
-    hold("sync", 0.5, visible=False, flash=True)
-    hold("sync", 1.5, visible=False)
-    hold("hold", 4)
+    if lead_hold > 0:
+        # Pause-and-lock layout: a centred face to pause on (the model locks on it), then a short flash to sync
+        # on (shorter than the tracker's 3 s loss timeout), then the hold
+        hold("lock", lead_hold)
+        hold("sync", 0.3, visible=False, flash=True)
+        hold("hold", 2)
+    else:
+        hold("sync", 0.5, visible=False, flash=True)
+        hold("sync", 1.5, visible=False)
+        hold("hold", 4)
     for label, v in (("slow", 10), ("mid", 20), ("fast", 40)):
         sine(f"sine-x-{label}", "x", A, v)
         hold("hold", 1)
@@ -229,19 +252,24 @@ def main() -> None:
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--screen-width-cm", type=float, default=60.0, help="visible width of the monitor's picture")
-    ap.add_argument("--distance-cm", type=float, default=60.0, help="camera to screen")
+    ap.add_argument("--distance-cm", type=float, default=60.0, help="camera to screen, horizontally")
+    ap.add_argument("--camera-below-cm", type=float, default=0.0,
+                    help="how far the camera sits below the screen's centre (it looks up at the centre at rest)")
     ap.add_argument("--face-height", type=float, default=0.30, help="face box height as a share of the screen height")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--plain", action="store_true", help="flat grey background instead of the scenes")
+    ap.add_argument("--lead-hold", type=float, default=0.0,
+                    help="start with this many seconds of a centred face to pause on and lock, then a 0.3 s sync flash "
+                         "(for trials started from a paused, locked face)")
     args = ap.parse_args()
 
     w, h = map(int, args.size.lower().split("x"))
-    geo = Geometry(w, h, args.screen_width_cm, args.distance_cm)
+    geo = Geometry(w, h, args.screen_width_cm, args.distance_cm, args.camera_below_cm)
     box = tuple(map(int, args.box.split(","))) if args.box else (DEFAULT_BOX if args.face == DEFAULT_FACE else None)
     face_h = int(args.face_height * h)
     sprite, mask, off = face_sprite(args.face, box, face_h)
-    half_deg = geo.to_deg(w / 2 + sprite.shape[1] / 2, h / 2 + sprite.shape[0] / 2)
-    frames = build_path(args.fps, geo, half_deg, args.seed)
+    half_deg = tuple(abs(a) for a in geo.to_deg(w / 2 + sprite.shape[1] / 2, h / 2 + sprite.shape[0] / 2))
+    frames = build_path(args.fps, geo, half_deg, args.seed, args.lead_hold)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     video = cv2.VideoWriter(str(args.out.with_suffix(".mp4")), cv2.VideoWriter_fourcc(*"mp4v"), args.fps, (w, h))
@@ -252,7 +280,7 @@ def main() -> None:
     with open(args.out.with_suffix(".csv"), "w", newline="") as f:
         out = csv.writer(f)
         out.writerow(["frame", "t_s", "segment", "x_px", "y_px", "face_h_px", "visible", "angle_x_deg", "angle_y_deg",
-                      "background", "screen_width_cm", "distance_cm"])
+                      "background", "screen_width_cm", "distance_cm", "camera_below_cm", "flash"])
         last_change, cur = 0, schedule[0]
         for i, (seg, ax, ay, visible, flash) in enumerate(frames):
             if schedule[i] != cur:
@@ -274,7 +302,7 @@ def main() -> None:
             video.write(frame)
             out.writerow([i, f"{i / args.fps:.4f}", seg, f"{x:.1f}", f"{y:.1f}", face_h, int(visible and not flash),
                           f"{ax:.3f}", f"{ay:.3f}", "grey" if args.plain else BACKGROUNDS[cur][0],
-                          args.screen_width_cm, args.distance_cm])
+                          args.screen_width_cm, args.distance_cm, args.camera_below_cm, int(flash)])
     video.release()
     segs = {}
     for seg, *_ in frames:

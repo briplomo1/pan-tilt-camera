@@ -225,7 +225,8 @@ enum TelemetryFilter : uint8_t {
 // Tracker controller settings for A/B runs; replies with Ack
 struct SetTrackerRequest {
     uint8_t filter;             // 0 proportional steering, 1 Kalman filter + lead
-    uint8_t reserved[3];
+    uint8_t flags;              // bit 0: adaptive gain (camera period / frame period); bit 1: settle gate
+    uint8_t reserved[2];
     float leadS;
     float coastS;
 };

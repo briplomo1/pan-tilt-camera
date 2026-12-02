@@ -47,6 +47,13 @@ constexpr int64_t kFilterStaleUs = 500 * 1000;
 // Without the filter: fraction of the measured error corrected per frame. <1 avoids overshoot,
 // since each frame is already ~50-80 ms old by the time it's processed.
 constexpr float kGain = 0.6f;
+// Adaptive gain (opt-in, SetTracker): kGain holds at the camera's frame period; a slower loop gets
+// kGain * kCameraPeriodS / its period, so each correction lands before the next measurement
+constexpr float kCameraPeriodS = 1.0f / 17.7f;
+// Settle gate (opt-in, SetTracker): frames taken before the last move ended plus this servo lag are not
+// steered from; frames after it see the true angle, so the correction can be nearly whole
+constexpr int64_t kServoLagUs = 200 * 1000;
+constexpr float kSettledGain = 0.9f;
 
 // Ignore errors smaller than this fraction of half the frame (stops jitter).
 // tools/view/live_view.py draws the same box; update it there too.
@@ -89,8 +96,8 @@ void Tracker::setOptions(const TrackerOptions &options) {
     panFilter_.reset();
     tiltFilter_.reset();
     coasting_ = false;
-    ESP_LOGI(TAG, "Options: filter %s, lead %.0f ms, coast %.0f ms", options_.filter ? "on" : "off",
-             options_.leadS * 1000.0f, options_.coastS * 1000.0f);
+    ESP_LOGI(TAG, "Options: filter %s, lead %.0f ms, coast %.0f ms, gain %s", options_.filter ? "on" : "off",
+             options_.leadS * 1000.0f, options_.coastS * 1000.0f, options_.settleGate ? "settle gate" : options_.adaptiveGain ? "adaptive" : "fixed");
 }
 
 void Tracker::step(IDetector &detector) {
@@ -117,6 +124,11 @@ void Tracker::step(IDetector &detector) {
     std::span<const Face> faces = detector.detect(image, timing);
 
     int64_t now = esp_timer_get_time();
+    if (lastStepUs_ != 0) {
+        float dt = (now - lastStepUs_) / 1e6f;
+        framePeriodS_ = framePeriodS_ == 0.0f ? dt : 0.9f * framePeriodS_ + 0.1f * dt;
+    }
+    lastStepUs_ = now;
     int target = pickFace(faces);
 
     if (target >= 0) {
@@ -264,9 +276,15 @@ void Tracker::steerToward(const Face &face, int frameW, int frameH, float panAtC
         float ahead = (now - captureUs) / 1e6f + options_.leadS;
         pan = aim(panFilter_, panAtCapture, ahead, kHFovDeg / 2.0f);
         tilt = aim(tiltFilter_, tiltAtCapture, ahead, kVFovDeg / 2.0f);
+    } else if (options_.settleGate) {
+        if (captureUs < moveDoneUs_ + kServoLagUs) return;   // taken mid-move: the angle at capture is unknown
+        pan = panAtCapture + kPanDir * kSettledGain * errX * (kHFovDeg / 2.0f);
+        tilt = tiltAtCapture + kTiltDir * kSettledGain * errY * (kVFovDeg / 2.0f);
     } else {
-        pan = panAtCapture + kPanDir * kGain * errX * (kHFovDeg / 2.0f);
-        tilt = tiltAtCapture + kTiltDir * kGain * errY * (kVFovDeg / 2.0f);
+        float gain = kGain;
+        if (options_.adaptiveGain && framePeriodS_ > kCameraPeriodS) gain = kGain * kCameraPeriodS / framePeriodS_;
+        pan = panAtCapture + kPanDir * gain * errX * (kHFovDeg / 2.0f);
+        tilt = tiltAtCapture + kTiltDir * gain * errY * (kVFovDeg / 2.0f);
     }
     setMountTarget(pan, tilt);
 
@@ -276,6 +294,9 @@ void Tracker::steerToward(const Face &face, int frameW, int frameH, float panAtC
 
 void Tracker::setMountTarget(float pan, float tilt) {
     // Record what the mount will actually aim for
+    float move = std::max(std::fabs(mount_.panRange().clamp(pan) - mount_.pan()),
+                          std::fabs(mount_.tiltRange().clamp(tilt) - mount_.tilt()));
+    moveDoneUs_ = esp_timer_get_time() + static_cast<int64_t>(move / kTrackSpeedDegS * 1e6f);
     panTarget_ = mount_.panRange().clamp(pan);
     tiltTarget_ = mount_.tiltRange().clamp(tilt);
     mount_.setTarget(panTarget_, tiltTarget_);

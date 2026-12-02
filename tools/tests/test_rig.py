@@ -78,7 +78,7 @@ class RigAnalysis(unittest.TestCase):
             (d / "live-x.jsonl").write_text("\n".join(json.dumps(r) for r in log))
             (d / "live-x.preview.jsonl").write_text("\n".join(json.dumps(r) for r in preview))
             r = rig.analyse(d / "live-x.jsonl", truth, None)
-            self.assertEqual(r["sync"], "flash")
+            self.assertIn("flash", r["sync"])
             self.assertEqual(r["label"], "SYN")
             self.assertAlmostEqual(r["rest_pan_deg"], 90, delta=0.5)
             self.assertLess(r["scale_pan"], -0.8)           # pan runs opposite to the target's x here
@@ -89,6 +89,15 @@ class RigAnalysis(unittest.TestCase):
             self.assertLessEqual(r["overall"]["false_track_s"], 1 / rate + 1e-9)   # sync is good to one recorded frame
             self.assertTrue(r["reacquire_s"] and r["reacquire_s"][0] <= 0.2)
             self.assertTrue(all(s is not None and s <= 0.5 for s in r["step_settle_s"]))
+            # The synthetic tracker falls back to SCAN while the face is hidden: the run counts as lost there
+            self.assertFalse(r["completed"])
+            self.assertEqual(r["lost_in_segment"], "occlusion")
+            self.assertGreater(r["held_fraction"], 0.5)
+            # A recording that starts part-way through the video (paused, then resumed): the motion sync still finds
+            # video frame 0 to within the tracker's lag
+            late = [row for row in log if row["time_us"] / 1e6 > t0 + 8.0]
+            t_motion = rig.xcorr_sync(late, truth)
+            self.assertAlmostEqual(t_motion, t0, delta=lag + 0.15)
             summary = rig.combine([r, r])
             self.assertEqual(summary["trials"], 2)
             self.assertIn("SYN", rig.table({"SYN": summary}))

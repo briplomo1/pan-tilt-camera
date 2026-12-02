@@ -15,6 +15,10 @@ struct TrackerOptions {
     bool filter;           // Kalman-filter the face and aim ahead; false: plain proportional steering
     float leadS;           // aim this far past the frame's processing time
     float coastS;          // keep following the prediction this long after a missed detection
+    bool adaptiveGain = false;  // scale the proportional gain by camera period / frame period, so slow models
+                                // (frames older than the camera's) don't overshoot and rock
+    bool settleGate = false;    // steer only from frames taken once the last move had finished (plus the servo's
+                                // lag), with a higher gain: no stacked corrections from stale frames on slow models
 };
 
 // What happened in one tracker step, for telemetry and the live view
@@ -89,6 +93,9 @@ private:
     int64_t filterUs_ = 0;         // capture time the filters were last updated for
     int rejects_ = 0;              // outlier detections in a row
     bool coasting_ = false;
+    float framePeriodS_ = 0.0f;   // smoothed time between tracker frames (adaptive gain)
+    int64_t lastStepUs_ = 0;
+    int64_t moveDoneUs_ = 0;      // settle gate: when the last commanded move ends
     TrackerOptions options_;
 
     uint32_t frameId_ = 0;

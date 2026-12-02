@@ -170,6 +170,8 @@ void VisionLoop::setTracker(const RxPacket &packet) {
         .filter = request->filter != 0,
         .leadS = request->leadS,
         .coastS = request->coastS,
+        .adaptiveGain = (request->flags & 1) != 0,
+        .settleGate = (request->flags & 2) != 0,
     });
     link_.sendAck(packet.type(), true);
 }

@@ -146,7 +146,8 @@
     </div>
   </div>
   <figure>
-    <div class="media-slot">Photo of the gimbal<br>(add <code>assets/gimbal.jpg</code>)</div>
+    <img class="full" src="assets/gimbal.jpg" alt="The pan-tilt gimbal: XIAO ESP32-S3 Sense with its camera on top of two servos, on a black aluminium base" style="max-width:520px;margin:0 auto">
+    <figcaption>The tracker: the XIAO ESP32-S3 Sense and OV2640 camera on a two-servo pan-tilt mount, with the battery and power board in the base.</figcaption>
   </figure>
 </section>
 
@@ -391,7 +392,7 @@
 
 <section id="results">
   <h2>Results</h2>
-  <p class="note"><b>Status (2026-12-01):</b> every model is trained, and every quantization run is done. Every 8-bit model has been timed on the board. Accuracy of the trained models is from the PC simulation of the board's 8-bit pipeline, which matched the board bit for bit for SCRFD-0.5GF. The stock models' accuracy is measured on the board. The closed-loop rig tests are still to do.</p>
+  <p class="note"><b>Status (2026-12-01):</b> every model is trained, and every quantization run is done. Every 8-bit model has been timed on the board. Accuracy of the trained models is from the PC simulation of the board's 8-bit pipeline, which matched the board bit for bit for SCRFD-0.5GF. The stock models' accuracy is measured on the board. The closed-loop rig demonstrations are in Table 10.</p>
 
   <h3>Comparison figures</h3>
   <p class="note">Each line or marker is one model with one quantization method. Hover over a mark for its exact value; the tables below give every number. Colour identifies the model: blue for SCRFD-0.5GF, orange for YOLOv5n-0.5-face, green for ESPDet-Pico trained by us, and grey for Espressif's stock models. "Pending" marks a combination whose run hasn't finished. The figures are drawn from the result files by <code>tools/report/figures.py</code>.</p>
@@ -575,23 +576,35 @@
   </div>
   <p class="note">The drop from 640&nbsp;px is resolution, not quantization. Most WIDER faces fall below the detectable size once the image is shrunk to 160×128, and the Hard subset is mostly such faces. Across all of WIDER, quantization costs SCRFD-0.5GF under 0.5 points and YOLOv5n-0.5-face 0.6–1.6 points. Espressif's power-of-two post-training quantization costs ESPDet-Pico 2.9–5.6 points, and trained quantization thresholds win back about a third of that (2.1–4.1 points lost).</p>
 
-  <figure>
-    <div class="media-slot">Figure 7. Closed-loop pointing error against target speed on the physical rig (pending the rig runs)</div>
-  </figure>
-
-  <div class="tablewrap">
-  <table>
-    <caption>Table 10. Closed loop on the physical rig (mean ± std over 3 trials; same frozen controller for every row).</caption>
-    <thead><tr><th>Row</th><th class="num">RMS error, slow / mid / fast sine (°)</th><th class="num">Time on target (%)</th><th class="num">Lock ratio (%)</th><th class="num">Step settle (s)</th><th class="num">Reacquire after occlusion (s)</th></tr></thead>
-    <tbody>
-      <tr><td>B0</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>P-stock</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>Best P (ours)</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>Best S</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-      <tr><td>Best Y</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td><td class="tbd">TBD</td></tr>
-    </tbody>
-  </table>
-  </div>
+  <h3>Closed loop on the gimbal: tracking demonstrations</h3>
+  <p class="note">The rig: a 60-inch TV 122&nbsp;cm (4&nbsp;ft) in front of the gimbal, with the camera 30.5&nbsp;cm below the screen centre, plays the target video (<code>tools/rig/make_target_video.py</code>): one face over eight real, face-free scenes, held at the centre, swept side to side at 10 / 20 / 40&nbsp;°/s, swept up and down, a figure-8, ±15° jumps, a 2&nbsp;s occlusion and a 30&nbsp;s random wander, with the face's true direction known for every frame. Each trial starts with the model locked on the paused face and ends at the end of the video or the first time the tracker loses the face for good (3&nbsp;s without a detection, after which it would scan away). Errors are computed against the true direction (<code>tools/rig/analyze_rig.py</code>). These are demonstrations: 1–3 trials per model, not a statistical comparison.</p>
+  <div class="tablewrap"><table>
+<caption>Table 10. Closed loop on the gimbal. Trials: baseline 3, others 2, YOLOv5n-0.5-face 1. Errors are over the part of the video each trial held.</caption>
+<thead><tr><th>Model and method</th><th class="num">Trials held to the end</th><th class="num">Share of video held</th><th>Where the face was lost</th><th class="num">Tracking loop (fps)</th><th class="num">Time within 3°</th><th class="num">Pointing error, RMS (°)</th><th class="num">RMS on slow / medium / fast sweeps (°)</th><th class="num">Locked on</th><th class="num">Recovery after the 2&nbsp;s occlusion</th><th class="num">Settle after the jumps</th></tr></thead>
+<tbody>
+<tr><td>Stock two-stage detector (baseline)</td><td class="num">0 / 3</td><td class="num">31&nbsp;%</td><td class="num">slow, medium, fast horizontal sweeps</td><td class="num">17.7</td><td class="num">65&nbsp;%</td><td class="num">6.4</td><td class="num">2.6 / — / —</td><td class="num">42&nbsp;%</td><td class="num">— (lost before)</td><td class="num">— (lost before)</td></tr>
+<tr><td>Stock ESPDet-Pico, 224×224</td><td class="num">2 / 2</td><td class="num">100&nbsp;%</td><td class="num">—</td><td class="num">7.6</td><td class="num">72&nbsp;%</td><td class="num">5.1</td><td class="num">2.0 / 3.6 / 10.3</td><td class="num">98&nbsp;%</td><td class="num">0.06&nbsp;s</td><td class="num">1.1&nbsp;s</td></tr>
+<tr><td>Our ESPDet-Pico, trained thresholds</td><td class="num">0 / 2</td><td class="num">69&nbsp;%</td><td class="num">occlusion (both)</td><td class="num">17.5</td><td class="num">81&nbsp;%</td><td class="num">8.0</td><td class="num">2.0 / 2.2 / <b>2.4</b></td><td class="num">92&nbsp;%</td><td class="num">lost here</td><td class="num">0.9&nbsp;s</td></tr>
+<tr><td>SCRFD-0.5GF, quantization-aware, per-channel</td><td class="num">2 / 2</td><td class="num">100&nbsp;%</td><td class="num">—</td><td class="num">7.1</td><td class="num">65&nbsp;%</td><td class="num">6.2</td><td class="num">2.5 / 4.4 / 13.7</td><td class="num">97&nbsp;%</td><td class="num">0.07&nbsp;s</td><td class="num">0.8&nbsp;s</td></tr>
+<tr><td>YOLOv5n-0.5-face, post-training, per-channel, <i>settle-gate controller</i></td><td class="num">0 / 1</td><td class="num">68&nbsp;%</td><td class="num">occlusion</td><td class="num">5.0</td><td class="num"><b>82&nbsp;%</b></td><td class="num">6.4</td><td class="num">1.7 / 2.5 / 4.4</td><td class="num">94&nbsp;%</td><td class="num">lost here</td><td class="num">0.0&nbsp;s</td></tr>
+</tbody></table></div>
+  <p class="note">Videos: the camera's view during one trial per model, with the detections and the tracker's state drawn on.</p>
+  <div class="grid2">
+<figure><video controls muted preload="metadata" src="assets/rig/B0.mp4" style="width:100%;border-radius:10px;background:#000"></video><figcaption>Stock two-stage baseline: loses the face on the fast horizontal sweep (trial 3, 48&nbsp;s).</figcaption></figure>
+<figure><video controls muted preload="metadata" src="assets/rig/P-stock.mp4" style="width:100%;border-radius:10px;background:#000"></video><figcaption>Stock ESPDet-Pico, 224×224: holds the face for the whole video at 7.6&nbsp;fps, lagging on fast moves.</figcaption></figure>
+<figure><video controls muted preload="metadata" src="assets/rig/P-TQT.mp4" style="width:100%;border-radius:10px;background:#000"></video><figcaption>Our ESPDet-Pico (trained thresholds): closest following at 17.5&nbsp;fps; loses the face after the occlusion.</figcaption></figure>
+<figure><video controls muted preload="metadata" src="assets/rig/S-QC.mp4" style="width:100%;border-radius:10px;background:#000"></video><figcaption>SCRFD-0.5GF (quantization-aware, per-channel): holds the whole video at 7.1&nbsp;fps.</figcaption></figure>
+<figure><video controls muted preload="metadata" src="assets/rig/Y-PC.mp4" style="width:100%;border-radius:10px;background:#000"></video><figcaption>YOLOv5n-0.5-face (post-training, per-channel) with the settle-gate controller: steady at 5&nbsp;fps; loses the face after the occlusion.</figcaption></figure>
+</div>
+  <h3>What the closed loop shows</h3>
+  <ul>
+<li><b>Frame rate decides how closely the gimbal follows motion (hypothesis 5, supported).</b> On the fastest sweep (40&nbsp;°/s) our ESPDet-Pico, at the camera-limited 17.5&nbsp;fps, stays within 2.4° RMS, while the 7–8&nbsp;fps stock ESPDet-Pico and SCRFD-0.5GF fall 10–14° behind. Between moves, the faster models also spend more time within 3° (81&nbsp;% against 65–72&nbsp;%).</li>
+<li><b>Detection reliability decides whether it keeps the face at all.</b> The stock two-stage baseline runs at the same 17.7&nbsp;fps as our ESPDet-Pico, but it lost the face within the first minute in every trial, on the horizontal sweeps. On these frames its first stage misses the face a third of the time, and runs of misses longer than 3&nbsp;s end the track. The stock ESPDet-Pico and SCRFD-0.5GF, slower but reliable, never lost it.</li>
+<li><b>Recovery after the occlusion is the weak point of the faster tracks.</b> The face disappears for 2&nbsp;s while moving and reappears about 20° to the side; the tracker holds where it last saw it. Our ESPDet-Pico (both trials) and YOLOv5n-0.5-face did not detect the reappearing face near the edge of the view within the remaining second and lost it there; the stock ESPDet-Pico and SCRFD-0.5GF picked it up within 0.15&nbsp;s. Lower recall on faces near the frame edge (our ESPDet-Pico's test-set recall is 0.71 against the stock model's 0.80) is the likely cause; a longer timeout or a search toward the last direction of motion would also help.</li>
+<li><b>Slow models make the fixed controller rock, and a settle gate fixes it.</b> The controller moves the gimbal 60&nbsp;% of the way to the face each frame, measured from the angle the servos were <i>commanded</i> to when the frame was taken. Hobby servos lag their commands, and YOLOv5n-0.5-face's frames are ~190&nbsp;ms old, so corrections stacked on stale frames and the gimbal rocked side to side even on a still face. Scaling the gain down with the frame period (adaptive gain) stopped the rocking but made it sluggish: the gimbal swung only ±15° for a ±24° target and was within 3° only 6&nbsp;% of the time. The <b>settle gate</b> (opt-in, used only for YOLOv5n-0.5-face) instead ignores frames taken while the gimbal is still moving or within 0.2&nbsp;s of stopping, and corrects 90&nbsp;% of the offset from the settled ones: no rocking, and the best time within 3° of any model (82&nbsp;%) at only 5&nbsp;fps. The other models were recorded with the unchanged controller; a servo-lag model (estimating the true angle from the commands) would be the general fix.</li>
+<li><b>The quantization method plays no part in these differences.</b> The methods of a model run at the same speed (hypothesis 1) and differ in accuracy by less than the test-set noise. What separates the tracks is the model, its runtime and its frame rate.</li>
+<li><b>For this use case:</b> the stock ESPDet-Pico held every trial with the lowest overall error (5.1°), so it is the most dependable tracker here. Our ESPDet-Pico follows fast motion best but needs better recall to recover from occlusions, and retraining it with Espressif's default recipe is the most promising way to get both.</li>
+  </ul>
 
   <h3>Findings so far (preliminary)</h3>
   <!-- TODO: final entry per hypothesis once the stock models' accuracy and the rig are in -->
@@ -622,7 +635,7 @@
         <li><b>Effect on the comparison:</b> it leaves SCRFD-0.5GF and YOLOv5n-0.5-face beaten on both accuracy and speed on this chip. Our own ESPDet-Pico is the only trained model that beats it on speed (44&nbsp;ms, 2.5× faster), at a large accuracy cost (0.750).</li>
       </ul></li>
     <li><b>Hypothesis 6 (single-stage models beat the stock two-stage baseline on small faces): supported.</b> As shipped, the baseline found none of the small faces and 7&nbsp;% of the medium ones in the test set (overall AP50 0.157). Its first stage proposes only faces scoring ≥ 0.5, which truncates its curve. Every trained model found 43–61&nbsp;% of small faces.</li>
-    <li><b>Hypothesis 5</b> (tracking follows frame rate) needs the closed-loop rig runs.</li>
+    <li><b>Hypothesis 5 (tracking follows frame rate once detection is reliable): supported, with a condition.</b> On the fastest sweep the 17.5&nbsp;fps track stays within 2.4° RMS against 10–14° for the 7–8&nbsp;fps tracks, but frame rate only helps a model that keeps detecting: the 17.7&nbsp;fps baseline lost the face every time (Table 10).</li>
   </ul>
 
   <details>
@@ -684,7 +697,7 @@
   </ul>
   <p>SCRFD-0.5GF and YOLOv5n-0.5-face are more accurate than our ESPDet-Pico, but slower and less accurate than the stock ESPDet-Pico. On this chip, TensorFlow Lite Micro's working memory in PSRAM costs them more speed than their architectures gain in accuracy. Comparing our ESPDet-Pico with the stock one shows how much accuracy the smaller input and our training cost the same architecture: 0.14 AP50 for a 2.5× speed-up. About a third of that is input size; the rest is training (Table 6c).</p>
   <p>In tracking mode the frontier shrinks to two models. The camera caps every fast model at 17.7 fps, so our ESPDet-Pico matches the baseline's tracking rate at 0.75 instead of 0.157 AP50, which takes the baseline off the frontier.</p>
-  <p><b>Provisional pick for this tracker:</b> one of the two ESPDet-Pico models, decided on the closed-loop rig (hypothesis 5):</p>
+  <p><b>Pick for this tracker, after the gimbal demonstrations (Table 10):</b> the stock ESPDet-Pico held every trial with the lowest pointing error, so it is the most dependable choice today. Our ESPDet-Pico follows fast motion best but lost the face after the occlusion in both trials. The two options:</p>
   <ul>
     <li>ours with trained quantization thresholds: 17.7 fps tracking (camera-limited), the only trained model above the 15 fps goal;</li>
     <li>the stock 224×224 one: the best accuracy, at 9.0 fps.</li>

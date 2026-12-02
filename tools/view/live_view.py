@@ -203,6 +203,18 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, help="score threshold to set first")
     parser.add_argument("--out", default=str(PROJECT_ROOT / "recordings"), help="snapshots and recordings")
     parser.add_argument("--record-fps", type=float, default=15.0)
+    parser.add_argument("--record", action="store_true", help="start recording with the first frame (no r needed)")
+    parser.add_argument("--duration", type=float, help="with --record: stop recording and quit after this many seconds")
+    parser.add_argument("--adaptive-gain", action="store_true",
+                        help="scale the tracker's gain by camera period / frame period (stops slow models rocking)")
+    parser.add_argument("--settle-gate", action="store_true",
+                        help="steer only from frames taken after the last move settled, with a higher gain (slow models)")
+    parser.add_argument("--arm-after", type=float, default=0.0,
+                        help="with --stop-on-loss: only tracking seen this many seconds after recording starts counts "
+                             "(time to press play and for the video's opening flash and hold)")
+    parser.add_argument("--stop-on-loss", action="store_true",
+                        help="with --record: stop and quit when the tracker loses the face for good (falls back to "
+                             "scanning) after having tracked it")
     args = parser.parse_args()
 
     latest: queue.Queue[p.Packet] = queue.Queue(maxsize=1)
@@ -240,7 +252,7 @@ def main() -> None:
             device.set_threshold(threshold)
 
         filter_on = bool(TRACKER["kFilterFace"])
-        device.set_tracker(filter_on, TRACKER["kLeadS"], TRACKER["kCoastS"])
+        device.set_tracker(filter_on, TRACKER["kLeadS"], TRACKER["kCoastS"], args.adaptive_gain, args.settle_gate)
         formats = list(FORMATS.values())
         fmt = FORMATS[args.format]
         mode = p.Mode.TRACK
@@ -253,6 +265,7 @@ def main() -> None:
         view_rate, device_rate = Rate(), Rate()
         shown = 0
         frozen = False
+        auto_started, auto_done, acquired = 0.0, False, False
         last_canvas: np.ndarray | None = None
         last_meta: dict | None = None
         window = "pan-tilt live view"
@@ -288,9 +301,25 @@ def main() -> None:
                     last_canvas = draw(preview, image, args.zoom, hud, tel)
                     last_meta = metadata(preview)
                     source = last_meta["source"]
+                    if args.record and recorder is None and not auto_done:
+                        h, w = last_canvas.shape[:2]
+                        recorder = Recorder(out_dir, (w, h), args.record_fps)
+                        auto_started = time.monotonic()
+                        print(f"Recording to {recorder.video_path}", flush=True)
                     if recorder:
                         recorder.write(last_canvas, last_meta)
                     cv2.imshow(window, last_canvas)
+                    if args.record and args.duration and recorder and time.monotonic() - auto_started > args.duration:
+                        auto_done = True
+                        break
+                    if args.record and args.stop_on_loss and recorder:
+                        state = p.TRACKER_STATES.get(preview.tracker_state, "")
+                        if state == "TRACK" and time.monotonic() - auto_started >= args.arm_after:
+                            acquired = True
+                        elif state == "SCAN" and acquired:
+                            print(f"Face lost for good after {time.monotonic() - auto_started:.1f} s - stopping", flush=True)
+                            auto_done = True
+                            break
 
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
@@ -329,7 +358,7 @@ def main() -> None:
                         print(f"Preview format: {fmt.name}")
                     elif key == ord("f"):
                         filter_on = not filter_on
-                        device.set_tracker(filter_on, TRACKER["kLeadS"], TRACKER["kCoastS"])
+                        device.set_tracker(filter_on, TRACKER["kLeadS"], TRACKER["kCoastS"], args.adaptive_gain, args.settle_gate)
                         print(f"Kalman filter {'on' if filter_on else 'off'}")
                     elif key == ord("t"):
                         mode = p.Mode.BENCH if mode == p.Mode.TRACK else p.Mode.TRACK

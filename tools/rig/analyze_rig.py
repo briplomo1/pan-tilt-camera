@@ -34,6 +34,10 @@ Reported per segment of the video and overall:
   reacquire_s                        occlusion: time from reappearance to the next lock
   step_settle_s                      steps: time from each jump until within 3 deg for 0.5 s
   loop_fps                           tracker frames per second
+  completed / lost_at_video_s / lost_in_segment / held_fraction
+                                     whether the tracker held on to the end of the video, or where it first lost the
+                                     face for good after tracking it (fell back to scanning; recordings made by
+                                     run_rig.py stop there), and the share of the video it held
 Several logs of the same model are averaged (mean and standard deviation per metric). The model is read
 from the preview log (or give LABEL=path).
 """
@@ -64,8 +68,10 @@ def load_truth(path: Path):
     seg = [r["segment"] for r in rows]
     end_flash = next((i for i in range(len(rows) - 1, 0, -1) if rows[i]["segment"] == "end" and rows[i]["visible"] == "0"
                       and rows[i - 1]["visible"] == "1"), None)
+    # The opening sync flash: frame 0, or after the lead hold in the pause-and-lock layout
+    flash = next((i for i, r in enumerate(rows) if r.get("flash") == "1"), 0)
     return {"fps": round(fps), "ax": ax, "ay": ay, "visible": vis, "segment": seg, "n": len(rows),
-            "end_flash": end_flash}
+            "end_flash": end_flash, "flash": flash}
 
 
 def load_log(path: Path):
@@ -84,13 +90,13 @@ def model_of(path: Path) -> str | None:
     return None
 
 
-def flash_sync(path: Path, truth) -> tuple[float | None, float | None]:
-    """Board time (s) of video frame 0 from the opening flash, and the closing flash's timing error (s)."""
+def flash_times(path: Path) -> list[float]:
+    """Board times (s) at which the camera recording turns white (the video's sync flashes)."""
     import cv2
     video = path.with_suffix(".mp4")
     prev = path.with_name(path.name.replace(".jsonl", ".preview.jsonl"))
     if not video.exists() or not prev.exists():
-        return None, None
+        return []
     meta = [json.loads(l) for l in prev.read_text().splitlines() if l.strip()]
     cap = cv2.VideoCapture(str(video))
     bright = []
@@ -101,50 +107,63 @@ def flash_sync(path: Path, truth) -> tuple[float | None, float | None]:
         bright.append(float(f.mean()))
     n = min(len(bright), len(meta))
     if n < 10:
-        return None, None
+        return []
     b = np.array(bright[:n])
-    base = np.median(b[: max(5, n // 20)])
-    jumps = np.where(b > base + FLASH_JUMP)[0]
-    if not len(jumps):
-        return None, None
-    t0 = meta[jumps[0]]["time_us"] / 1e6
-    drift = None
-    if truth["end_flash"] is not None:
-        later = jumps[jumps > jumps[0] + truth["fps"] * 10]
-        if len(later):
-            expected = t0 + truth["end_flash"] / truth["fps"]
-            drift = meta[later[0]]["time_us"] / 1e6 - expected
-    return t0, drift
+    base = np.median(b)
+    on = b > base + FLASH_JUMP
+    starts = [i for i in range(n) if on[i] and (i == 0 or not on[i - 1])]
+    return [meta[i]["time_us"] / 1e6 for i in starts]
 
 
 def xcorr_sync(log, truth) -> float:
-    """Board time of frame 0 that best lines the mount's pan up with the target's horizontal angle."""
+    """Board time of video frame 0 that best lines the mount's pan up with the target's horizontal angle. Works
+    whether the recording started before the video or part-way through it (a paused, resumed video); the
+    result includes the tracker's lag behind the target."""
+    fps = truth["fps"]
     t = np.array([r["time_us"] / 1e6 for r in log])
     pan = np.array([r["pan"] for r in log])
-    grid = np.arange(t[0], t[-1], 1 / truth["fps"])
+    # Only frames where the tracker is following the face: scanning sweeps have nothing to do with the target's path
+    locked = np.array([r["state"] == "TRACK" and r.get("target") is not None for r in log], dtype=float)
+    grid = np.arange(t[0], t[-1], 1 / fps)
     p = np.interp(grid, t, pan)
-    p = (p - p.mean()) / (p.std() or 1)
-    a = (truth["ax"] - truth["ax"].mean()) / (truth["ax"].std() or 1)
-    best, best_lag = -math.inf, 0
-    for lag in range(0, max(1, len(p) - len(a) // 2)):
-        seg = p[lag: lag + len(a)]
-        k = len(seg)
-        if k < len(a) // 2:
-            break
-        c = abs(float(np.dot(seg, a[:k]))) / k
+    w = np.interp(grid, t, locked) > 0.5
+    a = truth["ax"]
+    L, n, min_overlap = len(p), len(a), int(8 * fps)
+    best, best_o = -1.0, 0
+    for o in range(-(L - min_overlap), n - min_overlap):     # o: video frame shown at the recording's first sample
+        j0, j1 = max(0, -o), min(L, n - o)
+        if j1 - j0 < min_overlap:
+            continue
+        m = w[j0:j1]
+        if m.sum() < min_overlap:
+            continue
+        x, y = p[j0:j1][m], a[o + j0:o + j1][m]
+        sx, sy = x.std(), y.std()
+        if sx < 1e-6 or sy < 1e-6:
+            continue
+        c = abs(float(np.mean((x - x.mean()) * (y - y.mean())) / (sx * sy)))
         if c > best:
-            best, best_lag = c, lag
-    return grid[best_lag]
+            best, best_o = c, o
+    return grid[0] - best_o / fps
 
 
 def analyse(path: Path, truth, label: str | None) -> dict:
     log = load_log(path)
     if len(log) < 20:
         raise SystemExit(f"{path}: too few telemetry rows")
-    t0, drift = flash_sync(path, truth)
-    sync = "flash"
-    if t0 is None:
-        t0, sync = xcorr_sync(log, truth), "cross-correlation (includes the tracker's lag)"
+    # Sync: line the mount's motion up with the target's path (works from any starting point), then refine it with
+    # a white flash in the camera recording if one falls where the opening or closing flash should be
+    t_motion = xcorr_sync(log, truth)
+    t0, sync, drift = t_motion, "motion (cross-correlation; includes the tracker's lag)", None
+    flashes = []
+    for tf in flash_times(path):
+        for name, frame in (("opening", truth["flash"]), ("closing", truth["end_flash"])):
+            if frame is not None and abs(tf - frame / truth["fps"] - t_motion) < 1.5:
+                flashes.append((name, tf - frame / truth["fps"]))
+    if flashes:
+        t0, sync = flashes[0][1], f"{flashes[0][0]} flash"
+        if len(flashes) > 1:
+            drift = round(flashes[-1][1] - flashes[0][1], 3)
     fps = truth["fps"]
     t = np.array([r["time_us"] / 1e6 for r in log])
     k = np.round((t - t0) * fps).astype(int)
@@ -160,8 +179,10 @@ def analyse(path: Path, truth, label: str | None) -> dict:
     locked = np.array([r["state"] == "TRACK" and r.get("target") is not None for r in log])
     detected = np.array([(r.get("face_count") or 0) > 0 for r in log])
 
-    # Rest direction: last 2 s of the opening hold (face at the centre)
-    hold = [i for i, s in enumerate(seg) if s == "hold" and k[i] < 10 * fps]
+    # Rest direction: last 2 s of the opening hold (face at the centre): the first run of "hold" frames
+    first_hold = next((j for j, s in enumerate(truth["segment"]) if s == "hold"), 0)
+    hold_end = next((j for j in range(first_hold, truth["n"]) if truth["segment"][j] != "hold"), truth["n"])
+    hold = [i for i, s in enumerate(seg) if s == "hold" and k[i] < hold_end]
     hold = [i for i in hold if t[i] >= t[hold[-1]] - 2] if hold else []
     pan0 = float(np.median(pan[hold])) if hold else float(np.median(pan))
     tilt0 = float(np.median(tilt[hold])) if hold else float(np.median(tilt))
@@ -194,9 +215,9 @@ def analyse(path: Path, truth, label: str | None) -> dict:
             "false_track_s": round(float(np.sum(dt[hidden] * locked[hidden])), 2),
         }
 
-    names = [s for s in dict.fromkeys(seg) if s not in ("sync", "transition")]
+    names = [s for s in dict.fromkeys(seg) if s not in ("sync", "transition", "lock")]
     per_segment = {s: metrics(np.array([x == s for x in seg])) for s in names}
-    overall = metrics(np.array([s not in ("sync",) for s in seg]))
+    overall = metrics(np.array([s not in ("sync", "lock") for s in seg]))
 
     # Occlusion: reappearance -> next lock
     reacquire = []
@@ -219,8 +240,24 @@ def analyse(path: Path, truth, label: str | None) -> dict:
                 break
         else:
             settle.append(None)
+    # Where the run ended: the first fall-back to scanning after the first lock (the trial stops there), or the
+    # end of the video
+    lost_at, lost_segment = None, None
+    # A lock carried over from before the video (through the opening flash) doesn't count: only from the hold on
+    first_lock = next((i for i in range(len(log)) if locked[i] and seg[i] not in ("sync", "lock")), None)
+    if first_lock is not None:
+        lost = next((i for i in range(first_lock, len(log)) if log[i]["state"] == "SCAN"), None)
+        if lost is not None:
+            # Report where detection stopped (the last lock before the fall-back), not where the tracker gave up
+            # 3 s later
+            last = next((i for i in range(lost - 1, first_lock - 1, -1) if locked[i]), lost)
+            lost_at, lost_segment = round(float(k[lost] / fps), 1), seg[last]
+    video_s = truth["n"] / fps
     span = t[-1] - t[0]
     return {
+        "lost_at_video_s": lost_at, "lost_in_segment": lost_segment,
+        "held_fraction": round((lost_at if lost_at is not None else min(video_s, float(k[-1] / fps))) / video_s, 3),
+        "completed": bool(lost_at is None and k[-1] >= truth["n"] - fps),
         "log": str(path), "label": label or model_of(path) or path.stem, "sync": sync,
         "end_flash_timing_error_s": None if drift is None else round(drift, 3),
         "rest_pan_deg": round(pan0, 2), "rest_tilt_deg": round(tilt0, 2),
@@ -240,6 +277,9 @@ def combine(runs: list[dict]) -> dict:
         return {"mean": round(statistics.mean(v), 3), "std": round(statistics.stdev(v), 3) if len(v) > 1 else 0.0, "n": len(v)}
     keys = ["rms_error_deg", "median_error_deg", "time_on_target", "lock_ratio", "detect_ratio", "false_track_s"]
     out = {"trials": len(runs), "loop_fps": stat([r["loop_fps"] for r in runs]),
+           "held_fraction": stat([r["held_fraction"] for r in runs]),
+           "completed": sum(1 for r in runs if r["completed"]),
+           "lost_in": [r["lost_in_segment"] for r in runs if r["lost_in_segment"]],
            "overall": {k: stat([r["overall"].get(k) for r in runs]) for k in keys},
            "reacquire_s": stat([x for r in runs for x in r["reacquire_s"]]),
            "step_settle_s": stat([x for r in runs for x in r["step_settle_s"]]), "segments": {}}
@@ -251,13 +291,15 @@ def combine(runs: list[dict]) -> dict:
 def table(models: dict) -> str:
     def f(x, d=2):
         return "—" if x is None else (f"{x['mean']:.{d}f} ± {x['std']:.{d}f}" if x["n"] > 1 else f"{x['mean']:.{d}f}")
-    head = ("| Model | Trials | Loop fps | RMS error (deg) | Slow / mid / fast sine RMS (deg) | Time on target | Lock ratio | "
+    head = ("| Model | Trials | Completed | Share of video held | Lost in | Loop fps | RMS error (deg) | Slow / mid / fast sine RMS (deg) | Time on target | Lock ratio | "
             "Reacquire (s) | Step settle (s) | False tracking while hidden (s) |")
     lines = [head, "|" + "---|" * (head.count("|") - 1)]
     for name, m in models.items():
         sines = " / ".join(f((m["segments"].get(f"sine-x-{s}") or {}).get("rms_error_deg"), 1) for s in ("slow", "mid", "fast"))
         o = m["overall"]
-        lines.append(f"| {name} | {m['trials']} | {f(m['loop_fps'], 1)} | {f(o['rms_error_deg'])} | {sines} | "
+        lost = ", ".join(m["lost_in"]) or "—"
+        lines.append(f"| {name} | {m['trials']} | {m['completed']}/{m['trials']} | {f(m['held_fraction'])} | {lost} | "
+                     f"{f(m['loop_fps'], 1)} | {f(o['rms_error_deg'])} | {sines} | "
                      f"{f(o['time_on_target'])} | {f(o['lock_ratio'])} | {f(m['reacquire_s'])} | {f(m['step_settle_s'])} | "
                      f"{f(o['false_track_s'])} |")
     return "\n".join(lines)
@@ -276,7 +318,8 @@ def main() -> None:
         r = analyse(Path(path), truth, label or None)
         runs.append(r)
         o = r["overall"]
-        print(f"{r['label']}: {Path(path).name} sync {r['sync']}, {r['loop_fps']} fps, RMS {o.get('rms_error_deg')} deg, "
+        held = "completed" if r["completed"] else f"lost at {r['lost_at_video_s']} s ({r['lost_in_segment']})"
+        print(f"{r['label']}: {Path(path).name} {held}; sync {r['sync']}, {r['loop_fps']} fps, RMS {o.get('rms_error_deg')} deg, "
               f"on target {o.get('time_on_target')}, lock {o.get('lock_ratio')}, reacquire {r['reacquire_s']}, "
               f"settle {r['step_settle_s']} (pan scale {r['scale_pan']}, tilt scale {r['scale_tilt']})")
     by_model = defaultdict(list)
