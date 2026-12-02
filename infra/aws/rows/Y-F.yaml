@@ -1,0 +1,3 @@
+# YOLOv5n-0.5-face float (SiLU -> ReLU), fine-tuned at the input size (§0.1)
+model: yolov5n
+method: float

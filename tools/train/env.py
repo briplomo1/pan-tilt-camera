@@ -60,7 +60,7 @@ def checkpoint_dir() -> Path:
     elif IN_TASK:
         path = Path("/work/checkpoints")
     else:
-        path = LOCAL / "checkpoints"
+        path = LOCAL / "checkpoints" / os.environ.get("PT_JOB", "run")
     path.mkdir(parents=True, exist_ok=True)
     return path
 

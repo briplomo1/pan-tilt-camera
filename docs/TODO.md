@@ -111,8 +111,21 @@ sets are on the laptop.
   (mean 0.1 step). Found and fixed: conversion needs `quant_config` (else float kernels), torch 2.10 export shim,
   dynamic batch (`tools/train/pt2e.py`)
 - [x] [task] `smoke-esp` (2026-11-29): E1 / E2 → `.espdl`, all scales power of two, SNR 38–45 dB
-- [ ] [pc] Row recipes (`infra/aws/rows/`, §0.2.1 rule 1) and the shared training code (`tools/train/`): data loader
-  with §0.3.3–0.3.4, losses, the common evaluator (rule 3), simulated int8 AP on full WIDER val (rule 4), per-epoch logs
+- [x] [pc] Row recipes (`infra/aws/rows/`, §0.2.1 rule 1) and the shared training code (`tools/train/`): data loader
+  with §0.3.3–0.3.4, losses, the common evaluator (rule 3), simulated int8 AP on full WIDER val (rule 4), per-epoch
+  logs (2026-11-30, code map §0.5). Tested on CPU with synthetic data: 65 unit tests; `float_train` (S-F, Y-F),
+  `pico_train`, `pico_quantize` (E1, E2) run end to end locally
+- [x] [pc] One device pipeline for every row (§0.3.3, 2026-11-30): ESP-DL's RGB565 expansion, letterbox (nearest,
+  grey 114) and post-processing (truncated frame boxes, integer NMS) in the PC evaluator and training; CP4 repeats them
+- [x] [task] `wider-val` → `s3://<bucket>/data/wider_val/` (2026-12-01): 3,226 images, 39,708 faces (Easy 7,211 /
+  Medium 13,319 / Hard 31,958, the canonical counts); 1,480 pass the A-test filter
+- [x] [task] `export-check` (2026-12-01, 2nd run): S-PC / S-PT / S-QC / Y-PC / Y-QC all fully int8 with int8 I/O, every
+  operator in TFLite Micro. Fixed on the way: (1) litert's add / mul / cat / max-pool annotators find ops through
+  `source_fn_stack`, which torch 2.10's export no longer fills, so FPN adds and resizes stayed float:
+  `pt2e.complete_annotation` re-applies litert's rules by ATen op; (2) the input normalisation ran as float SUB / MUL:
+  now folded into the first conv + BN (`fold_input_normalisation`); (3) YOLO's `MaxPool2d(ceil_mode=True)` became a PAD
+  that broke the converter's same-scale rule: `ceil_mode=False` (identical on even maps). Y has 48 TRANSPOSE + 32
+  RESHAPE + 26 SLICE (ShuffleNet channel shuffle) on reference kernels
 
 **Done when:** a PyTorch model reaches int8 `.tflite` by T1 and T2, and `.espdl` by E1 and E2, and matches on the PC.
 
@@ -120,13 +133,20 @@ sets are on the laptop.
 
 ## CP4. TFLite Micro backend (Dec 2–5)
 
-- [ ] [pc] `espressif/esp-tflite-micro` (with ESP-NN) in `src/idf_component.yml`; app < 3 MB
-- [ ] [pc] `TfliteDetector`: model from `ModelBlob`, arena from the placement function, op resolver with only the
-  needed ops, RGB565 → letterbox → int8 input, per-stage timing
-- [ ] [pc] `IDetectionHead`: SCRFD (anchor-free, strides 8/16/32) and YOLOv5 (3 scales, anchors from the manifest);
-  shared NMS (IoU 0.5, max 20)
-- [ ] [board] Device fidelity: the tiny model, PC TFLite vs device within one quantization step
-- [ ] [board] The tiny model deploys with `deploy.py` and runs in bench and track mode
+- [x] [pc] `espressif/esp-tflite-micro` 1.4.3 (ESP-NN optimised) in `src/idf_component.yml`; app 2.62 MB of 3 MB
+- [x] [pc] `TfliteDetector` (2026-12-01): model from `ModelBlob`, arena from the placement function, op resolver with the
+  needed ops (from `export-check`), per-stage timing. Input exactly as ESP-DL builds it (§0.3.3): RGB565 expanded with
+  low bits zero, nearest letterbox with grey 114 and ESP-DL's border / index rounding, then
+  `q = round(pixel / scale) + zero_point` with the model's input quantization
+- [x] [pc] Heads in `TfliteDetector`: SCRFD (scores after sigmoid, distances from cell corners, 2 anchors) and YOLOv5 (sigmoid
+  outputs, anchors from the manifest's `anchors=`); ESP-DL's post-processing (score >=, truncated frame boxes, integer
+  NMS IoU > 0.5, max 20), so the board matches `tools/train/evaluate.py`
+- [x] [board] Device fidelity (2026-12-01), with the export check's S-PC (pretrained SCRFD, 224×160) instead of the tiny
+  model: deploys with `deploy.py`; on 70 A-test images the board and the PC simulation (`tflite_runner` + evaluator)
+  give the same detections (70/70 images, 776 detections, scores identical, boxes within 0.05 px), AP50 0.886 both
+- [x] [board] Per-operator profile logged at load (`OpProfiler`). S-PC at 224×160: 213 ms (conv 60 %, depthwise 31 %,
+  pad 7 %); arena 342 KB, too big for the 112 KB internal budget, so in PSRAM: the kernels are memory-bound
+- [ ] [board] A `.tflite` row in track mode on the gimbal
 
 **Done when:** a `.tflite` row deploys like B0 and matches the PC.
 
@@ -134,13 +154,17 @@ sets are on the laptop.
 
 ## CP5. Float models and the input size (Dec 2–6)
 
-- [ ] [pc] S port (`scrfd_500m_bnkps`, landmarks removed) and Y port (`yolov5n-0.5`, landmarks removed, SiLU →
-  ReLU); export check: every op int8-convertible and supported by TFLM
-- [ ] [task] `port-check`: at 640 on full WIDER val (Easy/Medium/Hard) within 1 point of the published numbers
-- [ ] [task]+[board] **Input size** (`size-probe`): pretrained S, T1 at 160×128 / 224×160 / 320×256, deploy each, latency only;
-  pick the largest with detect ≤ 66 ms; record in §0.1
-- [ ] [sm] LR probe (§0.3.5), then train S-F and Y-F at that size; record A-val-op AP50 per epoch
-- [ ] [sm] P-F: `espdet_run.py` at 224×224 on the YOLO-format A-train + neg-train (§0.3.5 settings); export ONNX
+- [x] [pc] S port (`scrfd_500m_bnkps`, landmarks removed) and Y port (`yolov5n-0.5`, landmarks removed, SiLU or
+  ReLU): match their originals on the PC (InsightFace's ONNX export; the checkpoint's own module tree) (2026-11-30)
+- [x] [task] `port-check` (2026-12-01): SCRFD 90.97 / 88.45 / 69.50 vs 90.97 / 88.44 / 69.49; YOLOv5n-0.5
+  90.92 / 88.37 / 74.77 vs 90.76 / 88.12 / 73.82; both within 1 point
+- [x] [task]+[board] **Input size** (`size-probe`, 2026-12-01): S-PC 79 / 128 / 217 / 492 ms at 128×96 / 160×128 /
+  224×160 / 320×256 (arena in PSRAM at every size); none within 66 ms; **160×128 chosen** (user), table in §0.1
+- [ ] [sm] LR probe (§0.3.5), then train S-F and Y-F at that size; record A-val-op AP50 per epoch. The account's
+  on-demand quota is 1 × ml.g5.2xlarge for training: the jobs run one after another (spot capacity was unavailable
+  2026-12-01); `float-S` queued first
+- [ ] [sm] P-F (`train-P`, `tools/train/pico_train.py`): esp-detection at the common input size, rule-6 matching,
+  our A-val-op AP50 as fitness; ONNX at [h, w]. Can start before the size probe only if the size is then confirmed
 - [ ] [pc] Fix the notebook headers (`14_scrfd_500m`, `20_teacher`, the deferred ones) to the §0.1 row IDs; create
   `15_yolov5n_face.ipynb` and `16_espdet_pico.ipynb`
 

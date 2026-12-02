@@ -1,0 +1,3 @@
+model: yolov5n
+method: qat          # §0.2 T2
+weights: per_channel

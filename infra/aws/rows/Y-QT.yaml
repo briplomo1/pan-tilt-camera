@@ -1,0 +1,3 @@
+model: yolov5n
+method: qat          # §0.2 T2 (only if time allows)
+weights: per_tensor

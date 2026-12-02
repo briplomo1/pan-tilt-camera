@@ -971,6 +971,30 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# ESP-NN
+#
+# default:
+# CONFIG_NN_ANSI_C is not set
+# default:
+CONFIG_NN_OPTIMIZED=y
+# default:
+CONFIG_NN_OPTIMIZATIONS=1
+# default:
+# CONFIG_NN_SKIP_NUDGE is not set
+
+#
+# Dual-core worker
+#
+# default:
+CONFIG_NN_DUAL_CORE_WORKER_STACK_SIZE=4096
+# default:
+CONFIG_NN_DUAL_CORE_WORKER_STACK_INTERNAL_FIRST=y
+# default:
+# CONFIG_NN_DUAL_CORE_WORKER_STACK_PSRAM is not set
+# end of Dual-core worker
+# end of ESP-NN
+
+#
 # Compiler options
 #
 # CONFIG_COMPILER_OPTIMIZATION_DEBUG is not set
@@ -3871,6 +3895,13 @@ CONFIG_PIX_CVT_YUV_TO_HSV_SUPPORT=y
 CONFIG_PIX_CVT_YUV_TO_YUV_SUPPORT=y
 # end of Vision/Image: Pixel Convert Support
 # end of ESP-DL Configuration
+
+#
+# ESP TFLite-Micro
+#
+# default:
+CONFIG_ESP_TFLITE_MICRO_USE_ESP_NN=y
+# end of ESP TFLite-Micro
 
 #
 # Camera configuration

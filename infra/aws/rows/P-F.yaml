@@ -1,0 +1,3 @@
+# ESPDet-Pico float, trained with esp-detection at the S/Y input size (§0.1)
+model: espdet_pico
+method: float

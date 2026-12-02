@@ -1,0 +1,3 @@
+model: scrfd
+method: ptq          # §0.2 T1
+weights: per_channel

@@ -48,6 +48,16 @@ tasks:
     output: data/v3
     status: ready
 
+  wider-val:
+    image: tflm
+    module: tools.data.build_wider_val      # all 3,226 WIDER val images + official Easy/Medium/Hard ground truth
+    cpu: 4096
+    memory: 8192
+    ephemeral_gb: 30        # 0.4 GB download + unpacked + output
+    max_runtime_h: 1
+    output: data/wider_val
+    status: ready
+
   # --- Toolchain checks (CP3) and pre-training checks (CP5): small, CPU is enough ----------------
   smoke-tflm:
     image: tflm
@@ -63,21 +73,32 @@ tasks:
     memory: 32768
     max_runtime_h: 1
     status: ready
+  export-check:
+    image: tflm
+    module: tools.train.export_check        # pretrained S / Y through quantize.py (T1, T2) -> int8 .tflite, TFLM ops
+    inputs: {data: data}
+    cpu: 8192
+    memory: 32768
+    ephemeral_gb: 40
+    max_runtime_h: 2
+    status: ready
+
   port-check:
     image: tflm
-    module: tools.train.port_check          # S and Y ports vs published WIDER Easy/Medium/Hard (inference only)
-    inputs: {data: data}
-    cpu: 16384
-    memory: 65536
-    ephemeral_gb: 100
-    max_runtime_h: 3
-    status: planned
+    module: tools.train.port_check          # each port vs its published WIDER val Easy/Medium/Hard (inference only)
+    inputs: {wider_val: data/wider_val}
+    cpu: 8192
+    memory: 16384
+    ephemeral_gb: 30
+    max_runtime_h: 1
+    status: ready
+
   size-probe:
     image: tflm
-    module: tools.train.size_probe          # pretrained S, T1 at 160x128 / 224x160 / 320x256 -> board latency
+    module: tools.train.size_probe          # pretrained S-PC packages at 128x96 / 160x128 / 224x160 / 320x256 -> board latency
     inputs: {data: data}
     cpu: 8192
     memory: 32768
     ephemeral_gb: 100
     max_runtime_h: 1
-    status: planned
+    status: ready

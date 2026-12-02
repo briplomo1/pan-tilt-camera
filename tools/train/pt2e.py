@@ -64,8 +64,69 @@ def install() -> None:
 def quantizer(per_channel: bool, qat: bool):
     from litert_torch.quantize import pt2e_quantizer
 
-    return pt2e_quantizer.PT2EQuantizer().set_global(
+    class Quantizer(pt2e_quantizer.PT2EQuantizer):
+        def annotate(self, model):
+            model = super().annotate(model)
+            complete_annotation(model, self.global_config)
+            return model
+
+    return Quantizer().set_global(
         pt2e_quantizer.get_symmetric_quantization_config(is_per_channel=per_channel, is_qat=qat))
+
+
+def complete_annotation(gm, config) -> int:
+    """Re-apply litert's add / mul / cat / max-pool rules by ATen op, and share the input's
+    quantization through nearest-neighbour upsampling. litert finds those ops through
+    get_source_partitions (node.meta["source_fn_stack"]), which torch 2.10's export no longer fills,
+    so they were left unannotated and converted as float kernels (export-check, 2026-12-01: SCRFD's
+    FPN adds and resize ran in float). The quantization specs are litert's own; only the lookup changes.
+    Returns how many nodes it annotated."""
+    from litert_torch.quantize.pt2e_quantizer_utils import get_input_act_qspec, get_output_act_qspec
+    from torchao.quantization.pt2e.quantizer import QuantizationAnnotation, SharedQuantizationSpec
+
+    aten = torch.ops.aten
+    # Out-of-place only: in-place adds in a QAT graph are BN bookkeeping (num_batches_tracked += 1)
+    elementwise = {aten.add.Tensor, aten.mul.Tensor}
+    shared = {aten.max_pool2d.default, aten.upsample_nearest2d.vec, aten.upsample_nearest2d.default}
+
+    def annotated_output(n) -> bool:
+        a = n.meta.get("quantization_annotation") if isinstance(n, torch.fx.Node) else None
+        return a is not None and a.output_qspec is not None
+
+    def activation(n) -> bool:
+        """A float tensor computed by the network (not a parameter, buffer or scalar), like the
+        user-level operands litert's annotators match."""
+        if not isinstance(n, torch.fx.Node) or n.op == "get_attr":
+            return False
+        val = n.meta.get("val")
+        return isinstance(val, torch.Tensor) and val.is_floating_point()
+
+    count = 0
+    for node in gm.graph.nodes:              # topological: producers are annotated first
+        if node.op != "call_function" or node.meta.get("quantization_annotation") is not None:
+            continue
+        if node.target in elementwise:
+            inputs = list(node.args[:2])
+            if len(inputs) != 2 or not all(activation(a) for a in inputs):
+                continue
+            node.meta["quantization_annotation"] = QuantizationAnnotation(
+                input_qspec_map={a: get_input_act_qspec(config) for a in inputs},
+                output_qspec=get_output_act_qspec(config), _annotated=True)
+        elif node.target == aten.cat.default:
+            inputs = [a for a in node.args[0] if isinstance(a, torch.fx.Node)]
+            share = SharedQuantizationSpec((inputs[0], node))
+            node.meta["quantization_annotation"] = QuantizationAnnotation(
+                input_qspec_map={inputs[0]: get_input_act_qspec(config), **{a: share for a in inputs[1:]}},
+                output_qspec=share, _annotated=True)
+        elif node.target in shared and annotated_output(node.args[0]):
+            # Input and output share the input's quantization (litert's max-pool rule)
+            share = SharedQuantizationSpec(node.args[0])
+            node.meta["quantization_annotation"] = QuantizationAnnotation(
+                input_qspec_map={node.args[0]: share}, output_qspec=share, _annotated=True)
+        else:
+            continue
+        count += 1
+    return count
 
 
 def export(model: nn.Module, sample: torch.Tensor) -> nn.Module:

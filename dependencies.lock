@@ -37,6 +37,30 @@ dependencies:
     - esp32s3
     - esp32s31
     version: 3.3.13
+  espressif/esp-nn:
+    component_hash: 8fbf80c68542745b9fe5b83f50f10c724b319fbb1e06becb78be7810ef54952a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.6.0
+  espressif/esp-tflite-micro:
+    component_hash: 6509fe52baded3968ac4d636c9c932fdfda2f86cf3d2f4f7919cf650ad3b8adc
+    dependencies:
+    - name: espressif/esp-nn
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=1.4.2'
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.3
   espressif/esp32-camera:
     component_hash: d1770097ec47996a9aba49b8d99672863c9855ea2d47e91fe31e11e58e8c7813
     dependencies:
@@ -86,8 +110,9 @@ dependencies:
     version: 6.1.0
 direct_dependencies:
 - espressif/esp-dl
+- espressif/esp-tflite-micro
 - espressif/esp32-camera
 - idf
-manifest_hash: f42ae3e779cfeec9034efeffc60d02f38f70c6851cddca1b03e81ecf38811164
+manifest_hash: 7719f07c680e4e4fee1227c2d318e44c66b4db8f19533b660fc665f5711144fc
 target: esp32s3
 version: 3.0.0

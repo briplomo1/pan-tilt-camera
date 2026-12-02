@@ -1,0 +1,3 @@
+# SCRFD-0.5GF float, fine-tuned at the input size (§0.1)
+model: scrfd
+method: float

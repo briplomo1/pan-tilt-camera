@@ -1,6 +1,7 @@
 #include "vision/DetectorRegistry.h"
 #include "esp_log.h"
 #include "vision/EspDlDetector.h"
+#include "vision/TfliteDetector.h"
 
 namespace {
 constexpr const char *TAG = "registry";
@@ -10,11 +11,17 @@ std::unique_ptr<IDetector> makeEspDl(const RowManifest &row, RowFiles files) {
     if (!detector->ok()) return nullptr;
     return detector;
 }
+
+std::unique_ptr<IDetector> makeTflite(const RowManifest &row, RowFiles files) {
+    auto detector = std::make_unique<TfliteDetector>(row, std::move(files));
+    if (!detector->ok()) return nullptr;
+    return detector;
+}
 } // namespace
 
 DetectorRegistry::DetectorRegistry(const ModelStore &store) : store_(store) {
     backends_.push_back({"esp-dl", &makeEspDl});
-    // Phase 4: backends_.push_back({"tflite-micro", &makeTflite});
+    backends_.push_back({"tflite-micro", &makeTflite});
 
     const RowManifest *row = store_.manifest();
     if (!row) {

@@ -1,0 +1,108 @@
+# Settings shared by every row (docs/EXPERIMENT_PLAN.md §0.2.1 rule 1). A row file
+# (infra/aws/rows/<row>.yaml) names its model and its method keys and nothing else; the model's
+# block below holds the only per-model differences. tools/train/recipe.py merges base -> model ->
+# row, and every job writes the resolved recipe next to its results. Change a value here only with
+# a logged reason, and re-run every row it affects (§0.3).
+
+data: data/v3
+wider_val: data/wider_val
+seed: 2026
+
+# One input size for S, Y and our P rows (§0.1). Size probe on the board (2026-12-01, S-PC, arena in
+# PSRAM): 128x96 79 ms, 160x128 128 ms, 224x160 217 ms, 320x256 492 ms; none within 66 ms. The user chose
+# 160x128: 0.78 pretrained AP50 against 0.81 at 224x160, at 1.7x the speed.
+input_wh: [160, 128]
+input_size_status: decided 2026-12-01
+
+preprocess:                     # §0.3.3, identical at train, calibration and test time
+  frame_wh: [320, 240]
+  rgb565: true
+  min_box_px: 6                 # smaller faces at the model input are ignore regions
+
+augment:                        # §0.3.4 (S and Y; Pico's matched settings are under espdet_pico)
+  crop_min: 0.30
+  crop_max: 1.00
+  flip: 0.5
+  hsv_h: 0.015
+  hsv_s: 0.7
+  hsv_v: 0.4
+  blur_p: 0.3
+  blur_sigma: [0.1, 1.5]
+  motion_p: 0.2
+  motion_kernel: [3, 9]
+  noise_p: 0.3
+  noise_sigma: [0.0, 8.0]
+
+eval:                           # §0.3.7, the same for every row (tools/train/evaluate.py)
+  score_threshold: 0.05
+  nms_iou: 0.5
+  max_detections: 20
+  select_on: a_val_op           # checkpoint choice and early stopping: AP50 on A-val-op
+  max_fp_per_frame: 0.05        # operating point, chosen on A-val-op
+
+float:                          # §0.3.5, S and Y
+  optimizer: sgd
+  momentum: 0.937
+  nesterov: true
+  lr: 0.01                      # at batch 64, scaled linearly with batch; the LR probe may change it
+  lr_final: 1.0e-4              # cosine decay
+  warmup_epochs: 3
+  weight_decay: 5.0e-4          # not on BN weights or biases
+  batch: 64
+  ema_decay: 0.9999             # YOLOv5's ramp; the EMA weights are evaluated and saved
+  amp: false                    # off (2026-12-01): fp16 rounds confident sigmoid outputs to exactly 1, where the
+                                # clamped loss has no gradient (QFL can't correct over-confident scores); the
+                                # models are tiny and training is CPU-bound, so AMP bought little
+  patience: 15                  # epochs without A-val-op AP50 improvement
+  lr_probe: {lrs: [0.005, 0.01, 0.02], epochs: 10}
+
+qat:                            # §0.2 T2 / §0.3.5, from the F checkpoint
+  epochs: 10
+  optimizer: sgd
+  momentum: 0.937
+  nesterov: true
+  lr: 1.0e-4
+  lr_final: 1.0e-6
+  warmup_epochs: 0
+  weight_decay: 5.0e-4
+  batch: 64
+  freeze_bn_after: 4            # BN statistics frozen after this epoch
+  freeze_observers_after: 6     # quantization ranges frozen after this epoch
+  ema_decay: null               # off: EMA would average across changing quantization grids
+  amp: false                    # fake-quant runs in fp32
+
+ptq:                            # §0.2 T1 / E1
+  calibration: a_cal            # 500 images, both toolchains
+  batch: 32
+
+tqt:                            # §0.2 E2 (ESP-PPQ TrainedQuantizationThresholdPass)
+  steps: 500
+  lr: 1.0e-5
+  block_size: 2
+  int_lambda: 0.25
+  is_scale_trainable: true
+
+models:
+  scrfd:
+    float_epochs: 50
+  yolov5n:
+    float_epochs: 100           # longer: SiLU -> ReLU invalidates the pretrained activations
+    refit_anchors: true         # k-means on A-train face sizes at the input size
+  espdet_pico:                  # esp-detection's Ultralytics trainer (§0.3.5), matched to augment above
+    epochs: 300
+    batch: 128
+    optimizer: SGD
+    lr0: 0.01
+    lrf: 0.01
+    momentum: 0.937
+    weight_decay: 5.0e-4
+    warmup_epochs: 3
+    patience: 30
+    mosaic: 0.0
+    mixup: 0.0
+    hsv_h: 0.015
+    hsv_s: 0.7
+    hsv_v: 0.4
+    fliplr: 0.5
+    scale: 0.5
+    translate: 0.1

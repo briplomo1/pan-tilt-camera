@@ -5,6 +5,7 @@
     python tools/aws/jobs.py run qat-S-QC --no-spot
     python tools/aws/jobs.py status [job]         # last run of a job (or all)
     python tools/aws/jobs.py logs <job>           # CloudWatch log of its last run
+    python tools/aws/jobs.py stop <job> [--name RUN]  # stop its last run (or a named one)
     python tools/aws/jobs.py fetch <job> [--to DIR]   # download (and unpack) its output
 
 What a run does:
@@ -38,7 +39,7 @@ sys.stdout.reconfigure(errors="replace")
 from tools.aws.common import (INFRA, JOBS_RECORD, ROOT, append_record, bucket, client, images,  # noqa: E402
                               now, s3_uri, stack_outputs)
 
-CODE_PATHS = ["tools"]
+CODE_PATHS = ["tools", "infra/aws/rows"]   # the row recipes are read inside the job (tools/train/recipe.py)
 TERMINAL = {"Completed", "Failed", "Stopped"}
 
 
@@ -167,7 +168,7 @@ def run_job(job: str, args) -> dict:
     for ch, uri in inputs.items():
         channels.append({"ChannelName": ch, "DataSource": {"S3DataSource": {
             "S3DataType": "S3Prefix", "S3Uri": uri, "S3DataDistributionType": "FullyReplicated"}},
-            "InputMode": "FastFile"})
+            "InputMode": "File"})          # copied once: training reads every image every epoch
     request = dict(
         TrainingJobName=name, RoleArn=role,
         AlgorithmSpecification={"TrainingImage": image["uri"], "TrainingInputMode": "File",
@@ -204,7 +205,7 @@ def print_logs(run: dict, tokens: dict | None = None) -> dict:
     except logs.exceptions.ResourceNotFoundException:
         return tokens
     for s in streams:
-        kwargs = {"logGroupName": log_group(run), "logStreamName": s["logStreamName"], "startFromHead": True}
+        kwargs = {"logGroupName": LOG_GROUP, "logStreamName": s["logStreamName"], "startFromHead": True}
         if s["logStreamName"] in tokens:
             kwargs["nextToken"] = tokens[s["logStreamName"]]
         while True:
@@ -280,7 +281,15 @@ def main() -> None:
     f = sub.add_parser("fetch")
     f.add_argument("job")
     f.add_argument("--to", type=Path)
-    args = parser.parse_args()
+    st = sub.add_parser("stop")
+    st.add_argument("job")
+    st.add_argument("--name", help="a specific run of the job (default: its last run)")
+    # Everything after "--" goes to the job's module (argparse can't mix it with options before it)
+    argv = sys.argv[1:]
+    extra = argv[argv.index("--") + 1:] if "--" in argv else []
+    args = parser.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    if args.command == "run":
+        args.extra = [*args.extra, *extra]
 
     if args.command == "list":
         cfg = config()
@@ -300,6 +309,13 @@ def main() -> None:
             if run:
                 d = describe(run)
                 print(f"{job:<15} {run['name']:<40} {d['status']} {d['detail']} {d['reason']}".rstrip())
+    elif args.command == "stop":
+        run = last_run(args.job)
+        name = args.name or (run["name"] if run else None)
+        if not name:
+            raise SystemExit(f"{args.job} has never run")
+        client("sagemaker").stop_training_job(TrainingJobName=name)
+        print(f"Stopping {name}")
     elif args.command == "logs":
         run = last_run(args.job)
         if not run:

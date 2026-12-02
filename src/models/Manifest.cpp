@@ -73,6 +73,13 @@ std::optional<RowManifest> RowManifest::parse(std::string_view text) {
         else if (key == "max_detections") ok &= parseInt(value, m.maxDetections);
         else if (key == "quantization") m.quantization = value;
         else if (key == "arena_bytes") ok &= parseInt(value, m.arenaBytes);
+        else if (key == "anchors") {
+            for (const std::string &item : splitList(value)) {
+                float v = 0;
+                ok &= parseFloat(item, v);
+                m.anchors.push_back(v);
+            }
+        }
         // Unknown keys are the host's (training provenance etc.): ignored here
     }
 

@@ -25,6 +25,7 @@
  *   max_detections=10
  *   quantization=w8a8 pot per-tensor (vendor ptq)
  *   arena_bytes=0
+ *   anchors=4,5,8,10,13,16,...      (yolov5 head only: 3 strides x 3 anchors x w,h, input pixels)
  */
 struct RowManifest {
     std::string row;                 // experiment row, e.g. "B0", "S-QC"; also the detector id
@@ -38,6 +39,7 @@ struct RowManifest {
     int maxDetections = 10;
     std::string quantization;        // method, as in docs/EXPERIMENT_PLAN.md §0.2
     size_t arenaBytes = 0;           // working memory the model needs; 0 = not measured yet
+    std::vector<float> anchors;      // yolov5: 18 values (stride 8, 16, 32; 3 anchors; w, h)
 
     // Empty if a required key is missing or a value doesn't parse
     [[nodiscard]] static std::optional<RowManifest> parse(std::string_view text);

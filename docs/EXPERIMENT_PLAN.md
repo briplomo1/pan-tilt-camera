@@ -10,6 +10,7 @@
 | **Tooling for Phases 1–2** (2026-10-25) | **Implemented**, host-tested: video/image streaming to any set of models (`run_bench.py`), scorer (`tools/eval/score.py`), model comparison table + Pareto plot (`compare.py`), tracking metrics (`closed_loop.py`, reproduces the checkpoint numbers), virtual gimbal (`tools/rig/`), dataset tools (`tools/data/`: capture sessions, WIDER prep, negatives, auto-label, label, session split). Kalman filter finished (coast, bounded lead, stale restart, run-time A/B switch, telemetry; protocol v2). Needs on-board runs. |
 | Phases 1–10 | Data collection and model work not started. Models chosen 2026-10-25 (§9.0). Step-by-step checklist to the end of the project: `docs/TODO.md`. |
 | **Scope revision** (2026-11-29) | Final report due within two weeks. The study is cut to the models, quantization grid, datasets and tests in **§0.1**, which overrides §6–§10 where they differ. ESP-IDF restored to 6.1.0 and the PlatformIO platform pinned (`espressif32@7.1.3`). |
+| **Training and quantization code** (2026-11-30) | **Written and tested locally** (CPU, synthetic data; 65 unit tests): S and Y ports verified against the originals, the common data pipeline and evaluator, both losses, row recipes, `float_train`, `quantize` (T1/T2), `pico_train`, `pico_quantize` (E1/E2), `port_check`, `export_check`, `build_wider_val`. Code map in **§0.5**. Not yet run on AWS: `wider-val`, `export-check`, `port-check`, then the SageMaker jobs. |
 
 **Notebooks** (`notebooks/`). Each starts with a header cell stating its purpose, the experiment IDs it covers, inputs/outputs, dependencies and the steps to be filled in later. There is no training code in them yet.
 
@@ -64,6 +65,17 @@ Each float model (F) is first fine-tuned at the deployed input size, on the same
 - Our P-* rows are retrained at **the same input size as S and Y** (decided 2026-11-29), so resolution doesn't confound the comparison between architectures. esp-detection supports rectangular inputs (`size=[h, w]`).
 - S, Y and P-* share one size, which must be a multiple of 32: SCRFD and YOLOv5 have stride-32 layers with upsample-and-concat, which breaks at 240, 168 or 120 rows.
 - Use the largest of 160×128, 224×160 and 320×256 at which `S-PC` detects in ≤ 66 ms (≥ 15 fps), measured first.
+- **Size probe (2026-12-01, `size-probe` task + board):** the pretrained S-PC through the production quantize path, deployed with `deploy.py`, 70 A-test images. Its activation arena never fits the ~112 KB internal budget, so it runs from PSRAM at every size:
+
+  | Input | Detect, median | Arena | Pretrained AP50 (sim, 128-image slice) |
+  |---|---|---|---|
+  | 128×96 | 79 ms | 158 KB | 0.61 |
+  | 160×128 | 128 ms | 225 KB | 0.78 |
+  | 224×160 | 217 ms | 350 KB | 0.81 |
+  | 320×256 | 492 ms | 722 KB | 0.92 |
+
+  No size meets 66 ms. **The user chose 160×128** (most of 224×160's accuracy at 1.7× the speed); it is the common input of every S, Y and P row (`infra/aws/rows/base.yaml`). The 66 ms target stays as the reference line in the results, and latency is reported per row.
+- Not adopted: ESP-NN's dual-core mode (about 20 % faster per Espressif's benchmarks) runs its worker at priority `configMAX_PRIORITIES − 2` on the core that drives the servos, which would stall the motion task during inference. Every row runs single-core.
 - The device letterboxes the 320×240 camera frame into it (scale, pad black).
 
 **Deployment.** Every row, the stock models included, deploys the same way. The single path is in §0.4.
@@ -125,7 +137,9 @@ Exact sizes, filters and the training pipeline are in §0.3.
 
 RQ3, GH4 and GH5 are dropped.
 
-New hypothesis **GH8:** at equal int8 width, the free per-channel scales of TFLite beat ESP-DL's power-of-two per-tensor scales on accuracy, and the gap shrinks after QAT (TFLM) or TQT (ESP-DL).
+**The question, stated by the user (2026-12-01):** which model × quantization combination is best for this tracker. It is a case study of quantization methods across models, not of runtimes. Each method runs in the runtime its toolchain produces for (PT2E rows in TFLite Micro + ESP-NN, Espressif-toolchain rows in ESP-DL); the runtime is reported as a property of the row, not compared as a variable. QAT stays in the study, which is why the TFLite Micro backend is needed: Espressif's tools document PTQ and TQT only.
+
+Hypothesis **GH8** (secondary, descriptive only): at equal int8 width, rows with free per-channel scales (T1/T2) reach higher accuracy than rows with power-of-two per-tensor scales (E1/E2), and QAT / TQT narrow the gap. It is read off the same table, not tested as a runtime comparison.
 
 ## 0.2 Quantization methods (exact definitions used in every experiment and in the report)
 
@@ -191,10 +205,11 @@ The vendor stock models B0 and P-stock use the same format.
 - Settings: `tqt_optimization = True`, `tqt_optimization_setting`: `steps = 500`, `lr = 1e-5`, `block_size = 2`, `int_lambda = 0.25`, `is_scale_trainable = True`, `collecting_device = "cuda"`.
 - TQT is Espressif's documented training-based alternative to QAT. Unlike T2 it uses no labels and does not train end to end, and the report must say so whenever P-TQT is compared with S-QC.
 
-**Pico retraining.** `esp-detection`'s `espdet_run.py` (Ultralytics trainer) does the training:
-- Single class `face`, `--size 224 224`, `--target esp32s3`.
-- Data: A-train + neg-train converted to YOLO format, with an empty label file for each negative.
-- The float checkpoint (P-F) is exported to ONNX, then quantized by E1 and E2 above instead of the script's built-in quantization step, so the calibration set and settings are ours and recorded.
+**Pico retraining.** `esp-detection` (commit 28de590; its Ultralytics trainer and ESP blocks) does the training, from scratch (no pretrained face checkpoint is published), through `tools/train/pico_train.py`:
+- Single class `face`, at the common input size (§0.3.4 for how).
+- Data: A-train + neg-train in YOLO format, with an empty label file for each negative.
+- The float checkpoint (P-F) is exported to ONNX by esp-detection's exporter (outputs `box0, score0, …`: distances in stride units and logits, reg_max 1), then quantized by E1 and E2 above (`tools/train/pico_quantize.py`) instead of the script's built-in step, so the calibration set and settings are ours and recorded.
+- esp-detection's own quantize step adds ESP-PPQ's layer-wise equalization; E1 and E2 don't, for parity with T1 (no PTQ refinement on either toolchain).
 
 ## 0.2.1 Rules that keep the rows comparable (decided 2026-11-29)
 
@@ -265,11 +280,19 @@ Counts per split and per face-size bucket (S < 24 px, M 24–64 px, L > 64 px at
 
 1. Decode as RGB.
 2. **Letterbox to 320×240**, the camera's frame: scale to fit, centre, pad black.
-3. **RGB565 round trip:** quantize to 5-6-5 bits and expand back, after step 2 as on the camera. It is applied on the fly: in the S/Y training loader, in calibration, and by `run_bench.py` for the board. The dataset itself keeps the original JPEGs. Pico's Ultralytics loader can't take it after its own letterbox, so P-* train without it and get it at calibration and test time; this is recorded as a limitation.
-4. **Letterbox to the model input:** S/Y at the chosen multiple-of-32 size, Pico at 224×224. This is exactly what the device does.
-5. Normalise per model: SCRFD (x − 127.5) / 128; YOLOv5-face and Pico x / 255. On the device this is folded into the int8 input scale and zero-point.
+3. **RGB565 round trip:** quantize to 5-6-5 bits and expand back with the low bits zero, after step 2 as on the camera. It is applied on the fly: in the training loaders, in calibration, in the PC evaluator, and by `run_bench.py` for the board. The dataset itself keeps the original JPEGs.
+4. **Letterbox to the model input** at the common input size (P-stock: its own 224×224).
+5. Normalise per model: SCRFD (x − 127.5) / 128; YOLOv5-face and Pico x / 255. It is the first operation of every deployed graph (`Normalised` in `tools/train/models/__init__.py`), so the int8 input quantization absorbs it and the device only applies the input scale and zero-point.
 
-### 0.3.4 Training augmentation (applied between steps 1 and 2; the same for S and Y)
+**One device pipeline for every row (decided 2026-11-30).** Steps 3–4 and the post-processing are ESP-DL's, because B0, P-stock and the P rows run in ESP-DL on the board, and the TFLite Micro backend repeats them for S and Y (`tools/common/imaging.py`, `tools/train/evaluate.py`):
+- RGB565 expansion as ESP-DL's `ImagePreprocessor` does it: red and blue `& 0xF8`, green `& 0xFC`, no low-bit replication.
+- Model letterbox as ESP-DL does it: inner size `(int)(scale × side)` on the padded axis, border `pad / 2` before, nearest neighbour with source index `(int)(i × src / inner)` in float32, padding grey 114.
+- Post-processing: score ≥ threshold, boxes mapped to whole frame pixels (`(v − border) × inv_scale`, truncated), greedy NMS in score order with ESP-DL's integer IoU (+1 pixel areas, suppress when IoU > 0.5), at most 20.
+- So preprocessing and decoding can't confound the comparison between the ESP-DL and TFLite Micro rows, and the simulated int8 numbers on the PC should match the board's.
+
+### 0.3.4 Training augmentation (the same for S and Y)
+
+Geometric augmentations (crop, flip) act on the original image, between steps 1 and 2. Photometric ones (HSV, blur, noise) act on the 320×240 frame, between steps 2 and 3, where the camera's own blur and noise arise (`tools/train/data.py`).
 
 | Augmentation | Setting | Why |
 |---|---|---|
@@ -281,8 +304,10 @@ Counts per split and per face-size bucket (S < 24 px, M 24–64 px, L > 64 px at
 | Gaussian noise | σ ∈ [0, 8] (of 255), p = 0.3 | Sensor noise in dim light |
 | Mosaic / mixup | off | They change the face-size and count distribution away from 1–3 faces; off for S and Y |
 
-- Pico trains in Ultralytics with its own pipeline, matched where the settings exist: `hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, fliplr=0.5, scale=0.5, translate=0.1`. It keeps Ultralytics' default `mosaic=1.0` with `close_mosaic=10`.
-- The pipelines can't be made identical, so P-* is compared with P-stock and within P-*, and against S/Y only as a system.
+- Pico trains in Ultralytics with its own pipeline, matched where the settings exist (§0.2.1 rule 6, `tools/train/pico_train.py`): `hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, fliplr=0.5, scale=0.5, translate=0.1`; mosaic, mixup and copy-paste off; the device's RGB565 expansion, Gaussian blur, motion blur and noise added to Ultralytics' transforms with the probabilities above (at the training resolution, not the 320×240 frame).
+- Pico trains on `imgsz = max(w, h)` squares with Ultralytics' letterbox, which puts a 4:3 frame at the scale of the deployed letterbox; esp-detection's own `rect=True` mode for non-square inputs would turn off shuffling. It is exported at the common [h, w].
+- Ultralytics has no ignore regions: faces under 6 px stay positives for Pico.
+- The pipelines still differ in these details, so P-* is compared with P-stock and within P-*, and against S/Y as a system.
 - Calibration and test images get steps 1–5 only, with no augmentation.
 
 ### 0.3.5 Optimisation and anti-overfitting settings
@@ -339,9 +364,11 @@ Every run logs train and val loss and A-val-op AP50 per epoch (`results/train/<r
 ### 0.3.6 Port check (before any quantization)
 
 Each F model must reproduce its published float accuracy before quantization starts:
-- Run it at 640 px on the full WIDER val with the official Easy / Medium / Hard protocol, on the PC.
-- SCRFD-0.5GF is published at 90.57 / 88.12 / 68.51, and YOLOv5n-0.5 at its published figures.
+- Run it on the full WIDER val (3,226 images, `data/wider_val/` from the `wider-val` task) with the official Easy / Medium / Hard evaluation (`tools/eval/widerface.py`, a numpy port of `eval_tools/evaluation.m`), under each model's own published test protocol:
+  - **SCRFD-0.5GF** (`scrfd_500m_bnkps`, the BN-head model with keypoints): published **90.97 / 88.44 / 69.49** (SCRFD_500M_KPS; the 90.57 / 88.12 / 68.51 quoted earlier belong to the GN-head SCRFD_500M). Protocol: long side resized to 640, padded bottom-right to 640×640, score > 0.02, NMS 0.45, no cap.
+  - **YOLOv5n-0.5-face**: published **90.76 / 88.12 / 73.82**. Protocol (its `test_widerface.py`): letterbox to 640 padded only to a multiple of 64 with grey 114, score > 0.02, NMS 0.5, boxes rounded; SiLU as published.
 - The port must come within 1 point. A larger gap means the conversion, not quantization, is losing accuracy.
+- Both ports already match their originals exactly on the PC: SCRFD against InsightFace's own ONNX export of the same weights (scores within 1e-4), YOLOv5-face against the checkpoint's own module tree and wiring (`tools/tests/test_scrfd.py`, `test_yolov5face.py`).
 
 ### 0.3.7 Evaluation settings (all rows)
 
@@ -356,6 +383,22 @@ Each F model must reproduce its published float accuracy before quantization sta
 | Isolation | fresh boot into the row's model; free-memory check before the run (§0.4) |
 
 **Limitation:** each row is trained once. Bootstrap CIs cover test-set sampling, not training-seed variance. If time allows, S-PC and S-QC get a second seed to estimate training variance.
+
+## 0.5 Code map (training and quantization)
+
+| What | Where |
+|---|---|
+| Row recipes (§0.2.1 rule 1) | `infra/aws/rows/base.yaml` + `<row>.yaml`; `tools/train/recipe.py`; `tools/tests/test_recipe.py` checks the rows of a model differ only in method keys |
+| Ports | `tools/train/models/scrfd.py`, `yolov5face.py` (pretrained weights pinned by SHA-256, `tools/train/weights.py`); `espdet.py` (Pico decoding) |
+| Data pipeline, augmentation | `tools/train/data.py` on `tools/common/imaging.py` |
+| Losses | `tools/train/losses.py`: SCRFD (ATSS top 9, QFL β 2, DIoU × 2), YOLOv5 (anchor ratio 4, neighbour cells, CIoU, BCE objectness with IoU target, balance 4/1/0.4) |
+| Common evaluator | `tools/train/evaluate.py` (PyTorch, TFLite reference kernels, ESP-PPQ executor; score.py metrics; full WIDER val) |
+| WIDER official evaluation | `tools/eval/widerface.py`; data from `tools/data/build_wider_val.py` (task `wider-val`) |
+| Port check | `tools/train/port_check.py` (task `port-check`; also the first step of `float_train`) |
+| Export check | `tools/train/export_check.py` (task `export-check`): pretrained S/Y through `quantize.py`, TFLM operator coverage |
+| Float S / Y | `tools/train/float_train.py` (jobs `float-S`, `float-Y`) on `tools/train/trainer.py` |
+| T1 / T2 | `tools/train/quantize.py` on `tools/train/pt2e.py` (jobs `ptq-*`, `qat-*`) |
+| Pico float / E1 / E2 | `tools/train/pico_train.py` (job `train-P`), `tools/train/pico_quantize.py` (jobs `quant-P-*`) |
 
 ## 0.4 Model deployment: one path for every row
 

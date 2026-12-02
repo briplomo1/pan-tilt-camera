@@ -37,6 +37,7 @@ class Row:
     quantization: str
     arena_bytes: int
     source: dict = field(default_factory=dict)
+    head_params: dict = field(default_factory=dict)     # yolov5: {"anchors": 3 x 3 x [w, h] input pixels}
 
     def device_text(self) -> str:
         lines = {
@@ -51,6 +52,8 @@ class Row:
             "quantization": self.quantization,
             "arena_bytes": str(self.arena_bytes),
         }
+        if "anchors" in self.head_params:
+            lines["anchors"] = ",".join(f"{v:g}" for v in flat(self.head_params["anchors"]))
         return "".join(f"{k}={v}\n" for k, v in lines.items())
 
     def pack_files(self) -> list[PackedFile]:
@@ -110,6 +113,9 @@ def load_row(folder: Path) -> Row:
         problems.append("input must be [width, height]")
     elif backend == "tflite-micro" and any(v % 32 for v in size):
         problems.append("tflite-micro inputs must be multiples of 32 (stride-32 heads)")
+    head_params = m.get("head_params", {})
+    if head == "yolov5" and len(flat(head_params.get("anchors", []))) != 18:
+        problems.append("yolov5 rows need head_params.anchors: 3 strides x 3 anchors x [w, h]")
     if len(quant.encode()) > QUANT_MAX:
         problems.append(f"quantization text longer than {QUANT_MAX} bytes")
 
@@ -119,5 +125,11 @@ def load_row(folder: Path) -> Row:
         folder=folder, row=row, backend=backend, head=head, files=files, input=(size[0], size[1]),
         score_threshold=float(m.get("score_threshold", 0.5)), nms_iou=float(m.get("nms_iou", 0.5)),
         max_detections=int(m.get("max_detections", 20)), quantization=quant,
-        arena_bytes=int(m.get("arena_bytes", 0)), source=m.get("source", {}),
+        arena_bytes=int(m.get("arena_bytes", 0)), source=m.get("source", {}), head_params=head_params,
     )
+
+
+def flat(values) -> list[float]:
+    if isinstance(values, (list, tuple)):
+        return [v for x in values for v in flat(x)]
+    return [float(values)]

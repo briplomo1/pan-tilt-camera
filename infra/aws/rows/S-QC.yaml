@@ -1,0 +1,3 @@
+model: scrfd
+method: qat          # §0.2 T2
+weights: per_channel

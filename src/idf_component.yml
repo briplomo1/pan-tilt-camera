@@ -3,3 +3,5 @@ dependencies:
   espressif/esp32-camera: "^2.1.0"
   # Runtime only: the stock models are row packages in models/ (B0, P-stock), deployed like ours
   espressif/esp-dl: "3.3.13"
+  # S / Y rows (.tflite, PT2E int8); pulls espressif/esp-nn, the optimised int8 kernels (TODO CP4)
+  espressif/esp-tflite-micro: "1.4.3"
