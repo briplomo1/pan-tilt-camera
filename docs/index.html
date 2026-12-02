@@ -153,7 +153,6 @@
 
 <section id="related">
   <h2>Background &amp; Related Work</h2>
-  <!-- TODO: add full references in the report's bibliography -->
   <p><b>Integer quantization.</b> A tensor is stored as integers plus a scale: <i>real ≈ scale · (q − zero_point)</i>. Int8 is 4× smaller than float32, and on the ESP32-S3 it is also much faster, because the SIMD unit runs int8 multiply-accumulates in parallel while float math is scalar. The cost is accuracy lost to rounding and clipping. We use the integer-arithmetic-only scheme of Jacob et al. (CVPR 2018), and Krishnamoorthi's (2018) whitepaper for PTQ and QAT practice.</p>
   <p><b>Post-training vs. training-based quantization.</b>
   <ul>
@@ -392,7 +391,7 @@
 
 <section id="results">
   <h2>Results</h2>
-  <p class="note"><b>Status (2026-12-01):</b> every model is trained, and every quantization run is done. Every 8-bit model has been timed on the board. Accuracy of the trained models is from the PC simulation of the board's 8-bit pipeline, which matched the board bit for bit for SCRFD-0.5GF. The stock models' accuracy is measured on the board. The closed-loop rig demonstrations are in Table 10.</p>
+  <p class="note"><b>Where each number comes from:</b> accuracy of the trained 8-bit models from the PC simulation of the board's pipeline, confirmed on the board over the full test set (within 0.001 AP50 for SCRFD-0.5GF and YOLOv5n-0.5-face, 0.005 for ESPDet-Pico); accuracy of the stock models, all speed and memory figures from the board; tracking from the gimbal demonstrations (Table 10).</p>
 
   <h3>Comparison figures</h3>
   <p class="note">Each line or marker is one model with one quantization method. Hover over a mark for its exact value; the tables below give every number. Colour identifies the model: blue for SCRFD-0.5GF, orange for YOLOv5n-0.5-face, green for ESPDet-Pico trained by us, and grey for Espressif's stock models. "Pending" marks a combination whose run hasn't finished. The figures are drawn from the result files by <code>tools/report/figures.py</code>.</p>
@@ -606,8 +605,7 @@
 <li><b>For this use case:</b> the stock ESPDet-Pico held every trial with the lowest overall error (5.1°), so it is the most dependable tracker here. Our ESPDet-Pico follows fast motion best but needs better recall to recover from occlusions, and retraining it with Espressif's default recipe is the most promising way to get both.</li>
   </ul>
 
-  <h3>Findings so far (preliminary)</h3>
-  <!-- TODO: final entry per hypothesis once the stock models' accuracy and the rig are in -->
+  <h3>Findings</h3>
   <ul>
     <li><b>Hypothesis 1 (the quantization method changes accuracy, not speed): holds.</b> The methods of one model run within 0.6&nbsp;ms of each other on the board: SCRFD-0.5GF 128.0–128.6&nbsp;ms, YOLOv5n-0.5-face 191.3–191.6&nbsp;ms.</li>
     <li><b>Hypothesis 2 (quantization-aware training recovers what post-training quantization loses, most for SCRFD-0.5GF): not supported.</b>
@@ -662,7 +660,6 @@
     <li><b>The rig uses commanded servo angles and a face on a monitor.</b> Servo lag is included in the error, and the target is 2-D.</li>
     <li><b>The Kalman filter made tracking worse on the robot.</b> It estimated the face's direction from the servos' commanded angle, which leads the real angle by the servo lag. While the mount moved, that error looked like face motion, and the filter's prediction pushed the mount further: overshoot and jerky reversals. The proportional controller (gain 0.6) is used for every model instead. Details: experiment plan §8.2.</li>
   </ul>
-  <!-- TODO: add failure cases and conclusions -->
 </section>
 
 <section id="conclusion">
@@ -731,7 +728,6 @@
     <li><b>Retraining ESPDet-Pico at 160×128 with Espressif's default recipe</b> (1,200 epochs, mosaic, copy-paste), or fine-tuning from the stock weights. Input size explains only about a third of the gap to the stock model (Table 6d), so better training could give a model both faster and more accurate than either ESPDet-Pico here.</li>
     <li><b>The closed-loop rig</b> will show whether ESPDet-Pico's extra frame rate outweighs YOLOv5n-0.5-face's accuracy on a moving face, which is the question this tracker ultimately cares about.</li>
   </ul>
-  <!-- TODO: revise with the stock models' accuracy and the rig results -->
 </section>
 
 <section id="reproduce">
@@ -747,6 +743,10 @@ python tools/aws/jobs.py run float-S               # training / quantization (Sa
 python tools/models/deploy.py models/S-QC          # flash one model package to the board
 python tools/bench/run_bench.py &lt;image folder&gt; --gt &lt;folder&gt;/gt.json --threshold 0.05
 python tools/eval/score.py results/&lt;run&gt;.jsonl --gt &lt;folder&gt;/gt.json
+# closed-loop rig (TV / monitor in front of the gimbal)
+python tools/rig/make_target_video.py --screen-width-cm 132.8 --distance-cm 121.9 --camera-below-cm 30.5 --out data/rig/target
+python tools/rig/run_rig.py --video data/rig/target    # deploy each model, record trials while the video plays, analyse
+python tools/rig/analyze_rig.py recordings/rig/*/live-*.jsonl --truth data/rig/target.csv --out results/rig/summary
 # see docs/USAGE.md for every tool</pre>
 </section>
 
