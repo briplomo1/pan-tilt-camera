@@ -417,8 +417,9 @@ def figures(rows: dict) -> dict[str, str]:
 
 def inject(page: str, name: str, content: str) -> str:
     pat = re.compile(rf"(<!-- fig:{name} -->)(.*?)(<!-- /fig:{name} -->)", re.S)
-    if not pat.search(page):
-        raise SystemExit(f"docs/index.html has no <!-- fig:{name} --> ... <!-- /fig:{name} --> markers")
+    if not pat.search(page):  # not every figure is shown on the page; its SVG is still written to docs/assets
+        print(f"  {name}: not on the page (no <!-- fig:{name} --> markers), written to docs/assets only")
+        return page
     return pat.sub(lambda m: m.group(1) + "\n" + content + "\n" + m.group(3), page)
 
 
